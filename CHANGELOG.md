@@ -2,6 +2,8 @@
 
 ## 0.8.5 - Unreleased
 
+- Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.
+
 - Align the TruffleHog scanner runtime with the pinned 3.100.0 action so secret scans use the updated scanner. #264
 
 - Refresh Vitest and coverage, Oxfmt, Oxlint, and the pinned TruffleHog action within the 48-hour dependency policy while retaining Node 22 support. Thanks @dependabot! #259 #260

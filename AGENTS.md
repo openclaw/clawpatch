@@ -56,3 +56,7 @@ rendered-doc changes.
 Do not commit `.clawpatch/` state, credentials, provider transcripts with
 secrets, or generated `dist/` edits. Provider output is schema-validated; keep
 new provider or mapper code conservative about reading secret-bearing files.
+
+## Shared Maintainer Skills
+
+Before Crabbox work, read [shared skill installation](.agents/skills/AGENTS.md).
