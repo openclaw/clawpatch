@@ -311,6 +311,18 @@ describe("literal HTTP syntax", () => {
     expect(httpEndpoints(source, "client.ts", "caller").map((r) => r.path)).toEqual(["/api/login"]);
   });
 
+  it("keeps calls after division by keyword properties and for-await regex bodies", () => {
+    for (const source of [
+      'const ratio = value.default / 2; fetch("/api/login");',
+      'const ratio = value?.return / 2; fetch("/api/login");',
+      'for await (const value of values) /["\']/.test(value); fetch("/api/login");',
+    ]) {
+      expect(httpEndpoints(source, "client.ts", "caller").map((r) => r.path)).toEqual([
+        "/api/login",
+      ]);
+    }
+  });
+
   it("matches identifier boundaries without accepting private methods or Unicode prefixes", () => {
     const source =
       'class Client { #fetch() {} run() { this.#fetch("/private"); } } πfetch("/unicode"); const item = object.member\nfetch("/real");';
