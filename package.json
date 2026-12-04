@@ -36,18 +36,18 @@
     "crabbox:warmup": "crabbox warmup"
   },
   "dependencies": {
-    "js-tokens": "^10.0.0",
+    "js-tokens": "^10.0.2",
     "proper-lockfile": "^4.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
+    "@types/node": "^22.20.7",
     "@types/proper-lockfile": "^4.1.4",
-    "@vitest/coverage-v8": "^5.1.1",
-    "oxfmt": "^0.79.0",
-    "oxlint": "^1.94.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.96.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"
