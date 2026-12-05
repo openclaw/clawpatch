@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.8.5 - Unreleased
+## 0.8.6 - Unreleased
+
+## 0.8.5 - 2026-12-05
+
+**Highlights:** HTTP context detection catches calls after keyword-property division and for-await regex bodies; security scanning and maintenance tooling are updated.
 
 - Fix missed HTTP calls after keyword-property division and for-await regex bodies by updating js-tokens; refresh test, lint, formatting, and security tooling within the 48-hour policy. Thanks @dependabot! #266 #267 #268
 
