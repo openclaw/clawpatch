@@ -51,6 +51,9 @@ change, link related issues, mention user-facing docs or changelog updates when
 needed, and include the exact checks run. Add screenshots only for website or
 rendered-doc changes.
 
+**MUST:** Keep **Allow edits from maintainers** enabled for this PR so maintainers
+can help update the branch when needed.
+
 ## Security & Configuration Tips
 
 Do not commit `.clawpatch/` state, credentials, provider transcripts with
