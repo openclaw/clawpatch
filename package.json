@@ -44,8 +44,8 @@
     "@types/node": "^22.20.7",
     "@types/proper-lockfile": "^4.1.4",
     "@vitest/coverage-v8": "^5.1.2",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.96.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
