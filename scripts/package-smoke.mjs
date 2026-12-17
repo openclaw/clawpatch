@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -162,6 +170,12 @@ function runSmoke(context) {
     }),
   );
   verifyRuntimeDependencies(context);
+  const dist = join(context.installRoot, "node_modules", "clawpatch", "dist");
+  for (const file of readdirSync(dist, { recursive: true })) {
+    if (file.endsWith(".map")) {
+      throw new Error(`unexpected source map in the installed CLI: ${file}`);
+    }
+  }
 
   const bin = join(
     context.installRoot,
