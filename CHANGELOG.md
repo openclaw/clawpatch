@@ -2,6 +2,8 @@
 
 ## 0.8.6 - Unreleased
 
+- Reduce the CLI download by omitting source maps that refer to unpublished TypeScript files. The package still includes JavaScript and type declarations.
+
 - Wait seven days before proposing routine GitHub Actions updates. Application dependency resolution keeps its two-day minimum.
 
 - Refresh Oxfmt to 0.82.0, Oxlint to 1.97.0, and setup-node to 7.2.0 within the 48-hour policy, retaining Node 22 compatibility. Thanks @dependabot! #271 #272
