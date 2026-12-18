@@ -2,6 +2,8 @@
 
 ## 0.8.6 - Unreleased
 
+- Accept Git refs containing `+` or reflog syntax such as `HEAD@{1}` for `--since`. #281
+
 - Reduce the CLI download by omitting source maps that refer to unpublished TypeScript files. The package still includes JavaScript and type declarations.
 
 - Wait seven days before proposing routine GitHub Actions updates. Application dependency resolution keeps its two-day minimum.
