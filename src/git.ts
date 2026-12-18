@@ -145,7 +145,7 @@ async function gitText(cwd: string, args: string[]): Promise<string> {
 }
 
 function validateGitRef(ref: string): void {
-  if (ref.length === 0 || ref.startsWith("-") || !/^[A-Za-z0-9_./~^@-]+$/u.test(ref)) {
+  if (ref.length === 0 || ref.startsWith("-") || !/^[A-Za-z0-9_./~^@+{}-]+$/u.test(ref)) {
     throw new ClawpatchError(`invalid git ref: ${ref}`, 2, "invalid-input");
   }
 }

@@ -70,6 +70,16 @@ describe("Git machine output", () => {
     },
   );
 
+  it.each(["v1.0+build", "HEAD@{1}"])("accepts git ref %s", async (ref) => {
+    const root = await gitFixture();
+    await writeFile(join(root, "next.txt"), "next\n", "utf8");
+    await git(root, ["add", "next.txt"]);
+    await git(root, ["commit", "-qm", "next"]);
+    await git(root, ["tag", "v1.0+build", "HEAD~1"]);
+
+    expect(await changedFilesSince(root, ref)).toEqual(new Set(["next.txt"]));
+  });
+
   it("rejects option-like refs before invoking Git", async () => {
     await expect(changedFilesSince("/missing", "--output=/tmp/leak")).rejects.toMatchObject({
       code: "invalid-input",
