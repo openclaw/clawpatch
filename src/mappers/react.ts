@@ -3,6 +3,7 @@ import {
   isExcludedWorkspace,
   hasWorkspaceGlob,
   globSegmentRegExp,
+  expandWorkspaceBraces,
 } from "./workspace-patterns.js";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
@@ -400,6 +401,16 @@ async function expandWorkspacePattern(root: string, pattern: string): Promise<st
   }
   if (normalized === "." || normalized === "") {
     return ["."];
+  }
+  const expandedPatterns = expandWorkspaceBraces(normalized);
+  if (expandedPatterns.length !== 1 || expandedPatterns[0] !== normalized) {
+    const packageRoots = new Set<string>();
+    for (const expanded of expandedPatterns) {
+      for (const packageRoot of await expandWorkspacePattern(root, expanded)) {
+        packageRoots.add(packageRoot);
+      }
+    }
+    return [...packageRoots].toSorted();
   }
   if (normalized.endsWith("/*")) {
     const parent = normalized.slice(0, -2);

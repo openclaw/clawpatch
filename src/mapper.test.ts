@@ -1191,6 +1191,72 @@ describe("mapFeatures", () => {
     ]);
   });
 
+  it("expands brace workspace patterns for membership and Turbo validation", async () => {
+    const root = await fixtureRoot("clawpatch-turbo-brace-workspace-");
+    await writeFixture(
+      root,
+      "package.json",
+      JSON.stringify(
+        {
+          name: "workspace-root",
+          packageManager: "pnpm@10.0.0",
+          workspaces: ["packages/{a,b}"],
+        },
+        null,
+        2,
+      ),
+    );
+    await writeFixture(root, "pnpm-lock.yaml", "");
+    await writeFixture(root, "turbo.json", JSON.stringify({ tasks: { test: {} } }, null, 2));
+    for (const name of ["a", "b", "c"]) {
+      await writeFixture(
+        root,
+        `packages/${name}/package.json`,
+        JSON.stringify(
+          {
+            name,
+            scripts: { test: "vitest run" },
+            dependencies: { next: "1.0.0" },
+          },
+          null,
+          2,
+        ),
+      );
+      await writeFixture(
+        root,
+        `packages/${name}/app/page.tsx`,
+        "export default function Page() { return null; }\n",
+      );
+      await writeFixture(root, `packages/${name}/app/page.test.tsx`, "test('page', () => {});\n");
+    }
+
+    const projects = await discoverNodeProjects(root);
+    const workspaceMemberships = Object.fromEntries(
+      projects
+        .filter((project) => project.root.startsWith("packages/"))
+        .map((project) => [project.root, project.workspaceMember]),
+    );
+    const project = await detectProject(root);
+    const result = await mapFeatures(root, project, []);
+    const routeTests = (title: string) =>
+      result.features.find((feature) => feature.title === title)?.tests;
+
+    expect(workspaceMemberships).toEqual({
+      "packages/a": true,
+      "packages/b": true,
+      "packages/c": false,
+    });
+    expect(routeTests("a route /")).toEqual([
+      { path: "packages/a/app/page.test.tsx", command: "pnpm turbo run test --filter a" },
+    ]);
+    expect(routeTests("b route /")).toEqual([
+      { path: "packages/b/app/page.test.tsx", command: "pnpm turbo run test --filter b" },
+    ]);
+    expect(routeTests("c route /")).toEqual([
+      { path: "packages/c/app/page.test.tsx", command: "pnpm --dir packages/c test" },
+    ]);
+  });
+
   it("maps turbo config and skips versioned virtualenv directories", async () => {
     const root = await fixtureRoot("clawpatch-turbo-config-venv-");
     await writeFixture(root, "package.json", JSON.stringify({ name: "root" }, null, 2));

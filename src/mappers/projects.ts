@@ -3,6 +3,7 @@ import {
   isExcludedWorkspace,
   hasWorkspaceGlob,
   globSegmentRegExp,
+  expandWorkspaceBraces,
 } from "./workspace-patterns.js";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -497,6 +498,16 @@ async function expandGenericProjectPattern(root: string, pattern: string): Promi
   if (normalized === null || normalized === "." || normalized === "") {
     return [];
   }
+  const expandedPatterns = expandWorkspaceBraces(normalized);
+  if (expandedPatterns.length !== 1 || expandedPatterns[0] !== normalized) {
+    const projectRoots = new Set<string>();
+    for (const expanded of expandedPatterns) {
+      for (const projectRoot of await expandGenericProjectPattern(root, expanded)) {
+        projectRoots.add(projectRoot);
+      }
+    }
+    return [...projectRoots].toSorted();
+  }
   if (normalized.endsWith("/**") && !hasWorkspaceGlob(normalized.slice(0, -3))) {
     return discoverGenericProjectRootsUnder(root, normalized.slice(0, -3), 4);
   }
@@ -536,6 +547,16 @@ async function expandWorkspacePattern(root: string, pattern: string): Promise<st
   }
   if (normalized === "." || normalized === "") {
     return ["."];
+  }
+  const expandedPatterns = expandWorkspaceBraces(normalized);
+  if (expandedPatterns.length !== 1 || expandedPatterns[0] !== normalized) {
+    const packageRoots = new Set<string>();
+    for (const expanded of expandedPatterns) {
+      for (const packageRoot of await expandWorkspacePattern(root, expanded)) {
+        packageRoots.add(packageRoot);
+      }
+    }
+    return [...packageRoots].toSorted();
   }
   if (normalized.endsWith("/**") && !hasWorkspaceGlob(normalized.slice(0, -3))) {
     return discoverPackageRootsUnder(root, normalized.slice(0, -3), 4);

@@ -698,6 +698,53 @@ describe("mapFeatures", () => {
     expect(titles).not.toContain("React route /ignored");
   });
 
+  it("expands brace workspace patterns for React packages", async () => {
+    const root = await fixtureRoot("clawpatch-react-workspace-brace-");
+    await writeFixture(
+      root,
+      "package.json",
+      JSON.stringify(
+        {
+          name: "workspace-root",
+          packageManager: "pnpm@10.0.0",
+          workspaces: ["modules/{alpha,beta}"],
+        },
+        null,
+        2,
+      ),
+    );
+    await writeFixture(root, "pnpm-lock.yaml", "");
+    for (const name of ["alpha", "beta", "gamma"]) {
+      await writeFixture(
+        root,
+        `modules/${name}/package.json`,
+        JSON.stringify({ dependencies: { react: "1.0.0", "react-router-dom": "1.0.0" } }, null, 2),
+      );
+      await writeFixture(
+        root,
+        `modules/${name}/src/App.tsx`,
+        [
+          "import { Route, Routes } from 'react-router-dom';",
+          "import HomePage from './pages/HomePage';",
+          `export function App() { return <Routes><Route path="/${name}" element={<HomePage />} /></Routes>; }`,
+        ].join("\n"),
+      );
+      await writeFixture(
+        root,
+        `modules/${name}/src/pages/HomePage.tsx`,
+        "export default function HomePage() { return null; }\n",
+      );
+    }
+
+    const project = await detectProject(root);
+    const result = await mapFeatures(root, project, []);
+    const titles = result.features.map((feature) => feature.title);
+
+    expect(titles).toContain("React route /alpha");
+    expect(titles).toContain("React route /beta");
+    expect(titles).not.toContain("React route /gamma");
+  });
+
   it("uses nested React package manager lockfiles for test commands", async () => {
     const root = await fixtureRoot("clawpatch-react-nested-pm-");
     await writeFixture(
