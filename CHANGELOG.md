@@ -2,6 +2,8 @@
 
 ## 0.8.7 - Unreleased
 
+- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+
 ## 0.8.6 - 2026-12-21
 
 **Highlights:** `--since` now handles Git reflog entries and refs with `+`. Workspace validation picks the right packages, and the test and CI tools include security fixes for Vite and Node.js.
