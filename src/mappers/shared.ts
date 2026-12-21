@@ -2,12 +2,7 @@ import { lstat, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { pathExists } from "../fs.js";
 import { TrustBoundary } from "../types.js";
-import { FeatureSeed, SeedFileRef } from "./types.js";
-
-export type TestRef = {
-  path: string;
-  command: string | null;
-};
+import { FeatureSeed, SeedTestRef } from "./types.js";
 
 export type PathFilters = {
   include: string[];
@@ -20,7 +15,7 @@ type NearbyTestFinder = (
   testCommand: string | null,
   seedTestPrefixes: string[],
   seedTestNames?: string[],
-) => Promise<TestRef[]>;
+) => Promise<SeedTestRef[]>;
 
 export function createNearbyTestFinder(
   root: string,
@@ -116,14 +111,14 @@ function regexpEscape(value: string): string {
   return value.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
 }
 
-export async function nearbyTests(
+async function nearbyTests(
   root: string,
   entryPath: string,
   testCommand: string | null,
   seedTestPrefixes: string[],
-  seedTestNames: string[] = [],
-  walkFiles: WalkFiles = walk,
-): Promise<TestRef[]> {
+  seedTestNames: string[],
+  walkFiles: WalkFiles,
+): Promise<SeedTestRef[]> {
   const dir = dirname(entryPath);
   const base = entryPath.replace(/\.[^.]+$/u, "");
   const rustTestPrefixes = rustTestPrefixesForEntry(entryPath);
@@ -496,9 +491,9 @@ function rustTestPrefixesForEntry(entryPath: string): string[] {
   return ["tests/"];
 }
 
-export function uniqueFileRefs(refs: SeedFileRef[]): SeedFileRef[] {
+export function uniqueFileRefs<T extends { path: string }>(refs: T[]): T[] {
   const seen = new Set<string>();
-  const output: SeedFileRef[] = [];
+  const output: T[] = [];
   for (const ref of refs) {
     if (seen.has(ref.path)) {
       continue;

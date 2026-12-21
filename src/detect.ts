@@ -1,7 +1,14 @@
 import {
   pyprojectHasToolSection,
   pythonTomlStringValues,
-  readTomlBracketValue,
+  tomlTable,
+  tomlTablesMatching,
+  tomlArrayAssignments,
+  tomlAssignedValues,
+  tomlAssignedKeysAndValues,
+  requirementNames,
+  setupCfgRequirementNames,
+  tomlNamedTables,
   pythonRequirementName,
 } from "./python-metadata.js";
 import { stripLineComments, stripSwiftComments, stripXmlComments } from "./source-comments.js";
@@ -757,13 +764,13 @@ async function pythonProjectInfo(root: string): Promise<PythonProjectInfo> {
   }
   if (await pathExists(join(root, "requirements.txt"))) {
     const source = await readFile(join(root, "requirements.txt"), "utf8");
-    for (const dependency of pythonRequirementNames(source)) {
+    for (const dependency of requirementNames(source)) {
       info.dependencies.add(dependency);
     }
   }
   if (await pathExists(join(root, "setup.cfg"))) {
     const source = await readFile(join(root, "setup.cfg"), "utf8");
-    for (const dependency of pythonSetupCfgRequirementNames(source)) {
+    for (const dependency of setupCfgRequirementNames(source)) {
       info.dependencies.add(dependency);
     }
     if (/^\s*(?:\[tool:pytest\]|\[pytest\])\s*(?:#.*)?$/mu.test(source)) {
@@ -780,16 +787,16 @@ async function pythonProjectInfo(root: string): Promise<PythonProjectInfo> {
 
 function pythonDependencyNames(source: string): string[] {
   const names = new Set<string>();
-  for (const table of [
-    pythonTomlTable(source, "project"),
-    pythonTomlTable(source, "tool.uv"),
-    pythonTomlTable(source, "tool.poetry"),
-    pythonTomlTable(source, "tool.poetry.group.dev"),
-    pythonTomlTable(source, "tool.pdm.dev-dependencies"),
-    ...pythonTomlTablesMatching(source, /^tool\.hatch\.envs\.[^.]+$/u),
+  for (const sectionBody of [
+    tomlTable(source, "project"),
+    tomlTable(source, "tool.uv"),
+    tomlTable(source, "tool.poetry"),
+    tomlTable(source, "tool.poetry.group.dev"),
+    tomlTable(source, "tool.pdm.dev-dependencies"),
+    ...tomlTablesMatching(source, /^tool\.hatch\.envs\.[^.]+$/u),
   ]) {
-    for (const section of pythonTomlArraySections(table, ["dependencies", "dev-dependencies"])) {
-      for (const value of pythonTomlArrayValues(section)) {
+    for (const section of tomlArrayAssignments(sectionBody, ["dependencies", "dev-dependencies"])) {
+      for (const value of pythonTomlStringValues(section)) {
         const name = pythonRequirementName(value);
         if (name !== null) {
           names.add(name);
@@ -797,23 +804,23 @@ function pythonDependencyNames(source: string): string[] {
       }
     }
   }
-  for (const table of pythonTomlTables(source, [
+  for (const table of tomlNamedTables(source, [
     "tool.poetry.dependencies",
     "tool.poetry.dev-dependencies",
-  ]).concat(pythonTomlTablesMatching(source, /^tool\.poetry\.group\.[^.]+\.dependencies$/u))) {
-    for (const value of pythonTomlAssignedKeysAndValues(table)) {
+  ]).concat(tomlTablesMatching(source, /^tool\.poetry\.group\.[^.]+\.dependencies$/u))) {
+    for (const value of tomlAssignedKeysAndValues(table)) {
       const name = pythonRequirementName(value);
       if (name !== null) {
         names.add(name);
       }
     }
   }
-  for (const table of pythonTomlTables(source, [
+  for (const table of tomlNamedTables(source, [
     "project.optional-dependencies",
     "dependency-groups",
     "tool.pdm.dev-dependencies",
   ])) {
-    for (const value of pythonTomlAssignedValues(table)) {
+    for (const value of tomlAssignedValues(table)) {
       const name = pythonRequirementName(value);
       if (name !== null) {
         names.add(name);
@@ -821,17 +828,6 @@ function pythonDependencyNames(source: string): string[] {
     }
   }
   return [...names];
-}
-
-function pythonTomlTable(source: string, name: string): string {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const match = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`, "mu").exec(source);
-  if (match?.index === undefined) {
-    return "";
-  }
-  const rest = source.slice(match.index + match[0].length);
-  const next = pythonTomlHeaderPattern.exec(rest);
-  return next?.index === undefined ? rest : rest.slice(0, next.index);
 }
 
 function pythonToolSections(source: string): string[] {
@@ -845,135 +841,6 @@ function pythonToolSections(source: string): string[] {
     }
   }
   return [...tools];
-}
-
-function pythonTomlArraySections(source: string, keys: string[]): string[] {
-  const sections: string[] = [];
-  for (const key of keys) {
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    for (const match of source.matchAll(new RegExp(`^\\s*${escaped}\\s*=\\s*\\[`, "gmu"))) {
-      sections.push(readTomlBracketValue(source, match.index + match[0].lastIndexOf("[")));
-    }
-  }
-  return sections;
-}
-
-function pythonTomlTables(source: string, names: string[]): string[] {
-  const tables: string[] = [];
-  for (const name of names) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    const pattern = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`, "gmu");
-    for (const match of source.matchAll(pattern)) {
-      const start = match.index + match[0].length;
-      const rest = source.slice(start);
-      const next = pythonTomlHeaderPattern.exec(rest);
-      tables.push(next?.index === undefined ? rest : rest.slice(0, next.index));
-    }
-  }
-  return tables;
-}
-
-function pythonTomlTablesMatching(source: string, pattern: RegExp): string[] {
-  const tables: string[] = [];
-  for (const match of source.matchAll(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/gmu)) {
-    const name = match[1];
-    if (name === undefined || !pattern.test(name)) {
-      continue;
-    }
-    const start = match.index + match[0].length;
-    const rest = source.slice(start);
-    const next = pythonTomlHeaderPattern.exec(rest);
-    tables.push(next?.index === undefined ? rest : rest.slice(0, next.index));
-  }
-  return tables;
-}
-
-const pythonTomlHeaderPattern = /^\s*\[\[?[^\]]+\]\]?\s*(?:#.*)?$/mu;
-
-function pythonTomlAssignedValues(source: string): string[] {
-  const values: string[] = [];
-  for (const match of source.matchAll(/^\s*["']?[^#"'=\s]+["']?\s*=\s*/gmu)) {
-    if (match.index === undefined) {
-      continue;
-    }
-    const valueStart = match.index + match[0].length;
-    const lineEnd = source.indexOf("\n", valueStart);
-    const rawValue = source.slice(valueStart, lineEnd === -1 ? source.length : lineEnd).trim();
-    if (rawValue.startsWith("[")) {
-      values.push(...pythonTomlArrayValues(readTomlBracketValue(source, valueStart)));
-      continue;
-    }
-    values.push(...pythonTomlArrayValues(rawValue));
-  }
-  return values;
-}
-
-function pythonTomlAssignedKeysAndValues(source: string): string[] {
-  const values = pythonTomlAssignedValues(source);
-  for (const line of source.split("\n")) {
-    const key = /^\s*["']?([^#"'=\s]+)["']?\s*=/u.exec(line)?.[1];
-    if (key !== undefined) {
-      values.push(key);
-    }
-  }
-  return values;
-}
-
-function pythonTomlArrayValues(source: string): string[] {
-  return pythonTomlStringValues(source);
-}
-
-function pythonRequirementNames(source: string): string[] {
-  return source
-    .split("\n")
-    .map((line) => pythonRequirementName(line))
-    .filter((name): name is string => name !== null);
-}
-
-function pythonSetupCfgRequirementNames(source: string): string[] {
-  const names = new Set<string>();
-  let section = "";
-  let collecting = false;
-  for (const rawLine of source.split("\n")) {
-    const line = rawLine.replace(/\r$/u, "");
-    if (/^\s*(?:#|;|$)/u.test(line)) {
-      continue;
-    }
-    const header = /^\s*\[([^\]]+)\]\s*$/u.exec(line);
-    if (header?.[1] !== undefined) {
-      section = header[1].toLowerCase();
-      collecting = false;
-      continue;
-    }
-    if (section !== "options" && section !== "options.extras_require") {
-      continue;
-    }
-    const assignment = /^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)$/u.exec(line);
-    if (assignment !== null) {
-      const key = assignment[1]?.toLowerCase().replace(/-/gu, "_") ?? "";
-      collecting =
-        section === "options"
-          ? ["install_requires", "setup_requires", "tests_require"].includes(key)
-          : true;
-      if (collecting && assignment[2] !== undefined) {
-        addPythonRequirementNames(names, assignment[2]);
-      }
-      continue;
-    }
-    if (collecting && /^\s+/u.test(line)) {
-      addPythonRequirementNames(names, line);
-    }
-  }
-  return [...names];
-}
-
-function addPythonRequirementNames(names: Set<string>, value: string): void {
-  for (const part of value.split(",")) {
-    const name = pythonRequirementName(part);
-    if (name !== null) {
-      names.add(name);
-    }
-  }
 }
 
 async function containsPythonTestFile(root: string, maxDepth: number): Promise<boolean> {

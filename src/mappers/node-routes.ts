@@ -365,7 +365,7 @@ function mountedTargets(
       method === "use" &&
       (isPathlessExpressMount(source, args) || isPathlessExpressChildMount(args, parent, targets));
     const prefixes = literalPrefixes ?? (pathlessExpressMount ? ["/"] : null);
-    if (prefixes === null || !prefixes.every(isMountPrefix)) {
+    if (prefixes === null || !prefixes.every(isRoutePath)) {
       if (method === "route" || isLikelyDynamicMountPrefix(source, args[0]?.trim() ?? "")) {
         const childArgs = method === "use" ? args.slice(1) : args.slice(1, 2);
         for (const childArg of childArgs) {
@@ -616,10 +616,6 @@ function standaloneStringLiteral(source: string): string | null {
   return nextRouteValueDelimiter(source, literal.end) === null ? literal.value : null;
 }
 
-function isMountPrefix(path: string): boolean {
-  return path === "*" || path.startsWith("/");
-}
-
 function isSimpleIdentifier(value: string): boolean {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(value);
 }
@@ -679,73 +675,9 @@ function expressRouterFactoryNames(source: string): Set<string> {
 
 function expressRouterImportBindingNames(source: string): Set<string> {
   const names = new Set<string>();
-  const pattern = /\bimport\b/gu;
-  pattern.lastIndex = 0;
-  for (const match of source.matchAll(pattern)) {
-    const importIndex = match.index ?? 0;
-    if (
-      isInsideCommentOrString(source, importIndex) ||
-      !isImportDeclarationStart(source, importIndex)
-    ) {
-      continue;
-    }
-    const clause = readExpressStaticImportClause(source, importIndex);
-    if (clause !== null) {
-      addExpressRouterImportNames(names, clause);
-    }
-  }
+  for (const clause of staticImportClauses(source, "express"))
+    addExpressRouterImportNames(names, clause);
   return names;
-}
-
-function readExpressStaticImportClause(source: string, importIndex: number): string | null {
-  let cursor = importIndex + "import".length;
-  cursor = skipWhitespaceAndComments(source, cursor);
-  if (
-    source[cursor] === "(" ||
-    source[cursor] === "." ||
-    source[cursor] === "'" ||
-    source[cursor] === '"' ||
-    (source.startsWith("type", cursor) && !isIdentifierChar(source[cursor + "type".length]))
-  ) {
-    return null;
-  }
-  if (!isImportClauseStart(source[cursor])) {
-    return null;
-  }
-  const clauseStart = cursor;
-  const limit = Math.min(source.length, importIndex + 500);
-  while (cursor < limit) {
-    const char = source[cursor];
-    const next = source[cursor + 1];
-    if (char === undefined) {
-      break;
-    }
-    if (char === ";") {
-      return null;
-    }
-    if (char === "/" && next === "/") {
-      cursor = skipLineComment(source, cursor + 2);
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      cursor = skipBlockComment(source, cursor + 2);
-      continue;
-    }
-    if (char === "'" || char === '"' || char === "`") {
-      cursor = skipQuoted(source, cursor, char);
-      continue;
-    }
-    if (isKeywordAt(source, cursor, "from")) {
-      const specifier = readImportSpecifier(source, cursor + "from".length);
-      if (specifier === null) {
-        cursor += "from".length;
-        continue;
-      }
-      return specifier.value === "express" ? source.slice(clauseStart, cursor) : null;
-    }
-    cursor += 1;
-  }
-  return null;
 }
 
 function addExpressRouterImportNames(names: Set<string>, clause: string): void {
@@ -842,7 +774,7 @@ function fastifyParameterTargets(source: string): Set<string> {
 
 function fastifyPluginCallTargetNames(source: string): Set<string> {
   const names = new Set<string>();
-  for (const clause of fastifyPluginImportClauses(source)) {
+  for (const clause of staticImportClauses(source, "fastify-plugin")) {
     addFastifyPluginImportNames(names, clause);
   }
   for (const pattern of [
@@ -863,7 +795,7 @@ function fastifyPluginCallTargetNames(source: string): Set<string> {
   return names;
 }
 
-function fastifyPluginImportClauses(source: string): string[] {
+function staticImportClauses(source: string, moduleName: string): string[] {
   const clauses: string[] = [];
   const pattern = /\bimport\b/gu;
   pattern.lastIndex = 0;
@@ -875,7 +807,7 @@ function fastifyPluginImportClauses(source: string): string[] {
     ) {
       continue;
     }
-    const clause = readStaticImportClause(source, importIndex, "fastify-plugin");
+    const clause = readStaticImportClause(source, importIndex, moduleName);
     if (clause !== null) {
       clauses.push(clause);
     }
@@ -915,21 +847,8 @@ function addFastifyPluginImportNames(names: Set<string>, clause: string): void {
 
 function fastifyInstanceTypeNames(source: string): Set<string> {
   const names = new Set<string>();
-  const pattern = /\bimport\b/gu;
-  pattern.lastIndex = 0;
-  for (const match of source.matchAll(pattern)) {
-    const importIndex = match.index ?? 0;
-    if (
-      isInsideCommentOrString(source, importIndex) ||
-      !isImportDeclarationStart(source, importIndex)
-    ) {
-      continue;
-    }
-    const clause = readFastifyStaticImportClause(source, importIndex);
-    if (clause !== null) {
-      addFastifyInstanceTypeNames(names, clause);
-    }
-  }
+  for (const clause of staticImportClauses(source, "fastify"))
+    addFastifyInstanceTypeNames(names, clause);
   return names;
 }
 
@@ -947,10 +866,6 @@ function addFastifyInstanceTypeNames(names: Set<string>, clause: string): void {
   }
 }
 
-function readFastifyStaticImportClause(source: string, importIndex: number): string | null {
-  return readStaticImportClause(source, importIndex, "fastify");
-}
-
 function readStaticImportClause(
   source: string,
   importIndex: number,
@@ -958,17 +873,14 @@ function readStaticImportClause(
 ): string | null {
   let cursor = importIndex + "import".length;
   cursor = skipWhitespaceAndComments(source, cursor);
+  if (!isImportClauseStart(source[cursor])) return null;
+  // Express needs a runtime router binding. Fastify also uses type-only imports.
   if (
-    source[cursor] === "(" ||
-    source[cursor] === "." ||
-    source[cursor] === "'" ||
-    source[cursor] === '"'
-  ) {
+    moduleName === "express" &&
+    source.startsWith("type", cursor) &&
+    !isIdentifierChar(source[cursor + 4])
+  )
     return null;
-  }
-  if (!isImportClauseStart(source[cursor])) {
-    return null;
-  }
   const clauseStart = cursor;
   const limit = Math.min(source.length, importIndex + 500);
   while (cursor < limit) {

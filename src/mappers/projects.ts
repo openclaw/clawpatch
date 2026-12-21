@@ -450,7 +450,7 @@ async function packageRootsForPatterns(
 ): Promise<string[]> {
   const packageRoots = new Set<string>();
   for (const includePattern of patterns.includes) {
-    for (const packageRoot of await expandWorkspacePattern(root, includePattern)) {
+    for (const packageRoot of await expandWorkspacePattern(root, includePattern, "package")) {
       packageRoots.add(packageRoot);
     }
   }
@@ -465,7 +465,7 @@ async function discoverGenericProjectRoots(
 ): Promise<string[]> {
   const projectRoots = new Set<string>();
   for (const includePattern of patterns.includes) {
-    for (const projectRoot of await expandGenericProjectPattern(root, includePattern)) {
+    for (const projectRoot of await expandWorkspacePattern(root, includePattern, "directory")) {
       projectRoots.add(projectRoot);
     }
   }
@@ -503,26 +503,6 @@ function isNestedUnderRoots(projectRoot: string, roots: Iterable<string>): boole
   );
 }
 
-async function expandGenericProjectPattern(root: string, pattern: string): Promise<string[]> {
-  const normalized = normalizeWorkspacePattern(pattern);
-  if (normalized === null || normalized === "." || normalized === "") {
-    return [];
-  }
-  if (normalized.endsWith("/**") && !hasWorkspaceGlob(normalized.slice(0, -3))) {
-    return discoverGenericProjectRootsUnder(root, normalized.slice(0, -3), 4);
-  }
-  const singleSegmentParent = normalized.endsWith("/*") ? normalized.slice(0, -2) : null;
-  if (singleSegmentParent !== null && !hasWorkspaceGlob(singleSegmentParent)) {
-    return (await safeDirectoryEntries(root, singleSegmentParent)).map(
-      (entry) => `${singleSegmentParent}/${entry}`,
-    );
-  }
-  if (hasWorkspaceGlob(normalized)) {
-    return expandGenericProjectGlob(root, normalized);
-  }
-  return (await isSafeDirectory(root, join(root, normalized))) ? [normalized] : [];
-}
-
 function packageWorkspacePatterns(pkg: NodePackageJson): string[] {
   const workspaces = pkg.workspaces;
   if (Array.isArray(workspaces)) {
@@ -540,36 +520,44 @@ function packageWorkspacePatterns(pkg: NodePackageJson): string[] {
   return [];
 }
 
-async function expandWorkspacePattern(root: string, pattern: string): Promise<string[]> {
+type WorkspaceTarget = "package" | "directory";
+
+async function expandWorkspacePattern(
+  root: string,
+  pattern: string,
+  target: WorkspaceTarget,
+): Promise<string[]> {
   const normalized = normalizeWorkspacePattern(pattern);
-  if (normalized === null) {
-    return [];
-  }
-  if (normalized === "." || normalized === "") {
-    return ["."];
-  }
+  if (normalized === null) return [];
+  if (normalized === "." || normalized === "") return target === "package" ? ["."] : [];
+
   if (normalized.endsWith("/**") && !hasWorkspaceGlob(normalized.slice(0, -3))) {
-    return discoverPackageRootsUnder(root, normalized.slice(0, -3), 4);
+    return discoverRootsUnder(root, normalized.slice(0, -3), target);
   }
-  const singleSegmentParent = normalized.endsWith("/*") ? normalized.slice(0, -2) : null;
-  if (singleSegmentParent !== null && !hasWorkspaceGlob(singleSegmentParent)) {
-    const entries = await safeDirectoryEntries(root, singleSegmentParent);
-    const packageRoots: string[] = [];
-    for (const entry of entries) {
-      const candidate = `${singleSegmentParent}/${entry}`;
-      if (await pathExists(join(root, candidate, "package.json"))) {
-        packageRoots.push(candidate);
+  const parent = normalized.endsWith("/*") ? normalized.slice(0, -2) : null;
+  if (parent !== null && !hasWorkspaceGlob(parent)) {
+    const paths: string[] = [];
+    for (const entry of await safeDirectoryEntries(root, parent)) {
+      const candidate = `${parent}/${entry}`;
+      if (target === "directory" || (await pathExists(join(root, candidate, "package.json")))) {
+        paths.push(candidate);
       }
     }
-    return packageRoots;
+    return paths;
   }
-  if (hasWorkspaceGlob(normalized)) {
-    return expandWorkspaceGlob(root, normalized);
-  }
-  return (await isSafeDirectory(root, join(root, normalized))) &&
-    (await pathExists(join(root, normalized, "package.json")))
-    ? [normalized]
-    : [];
+  if (hasWorkspaceGlob(normalized)) return expandWorkspaceGlob(root, normalized, target);
+  return (await matchesTarget(root, normalized, target)) ? [normalized] : [];
+}
+
+async function matchesTarget(
+  root: string,
+  path: string,
+  target: WorkspaceTarget,
+): Promise<boolean> {
+  return (
+    (await isSafeDirectory(root, join(root, path))) &&
+    (target === "directory" || (await pathExists(join(root, path, "package.json"))))
+  );
 }
 
 function normalizeWorkspacePattern(pattern: string): string | null {
@@ -583,18 +571,18 @@ function normalizeWorkspacePattern(pattern: string): string | null {
   return normalized;
 }
 
-async function expandWorkspaceGlob(root: string, pattern: string): Promise<string[]> {
+async function expandWorkspaceGlob(
+  root: string,
+  pattern: string,
+  target: WorkspaceTarget,
+): Promise<string[]> {
   const packages: string[] = [];
   const segments = pattern.split("/");
 
   async function visit(base: string, remaining: string[]): Promise<void> {
     const [segment, ...rest] = remaining;
     if (segment === undefined) {
-      if (
-        base.length > 0 &&
-        (await isSafeDirectory(root, join(root, base))) &&
-        (await pathExists(join(root, base, "package.json")))
-      ) {
+      if (base.length > 0 && (await matchesTarget(root, base, target))) {
         packages.push(base);
       }
       return;
@@ -625,96 +613,27 @@ async function expandWorkspaceGlob(root: string, pattern: string): Promise<strin
   return packages.toSorted();
 }
 
-async function discoverPackageRootsUnder(
+async function discoverRootsUnder(
   root: string,
   prefix: string,
-  maxDepth: number,
+  target: WorkspaceTarget,
 ): Promise<string[]> {
-  const output: string[] = [];
-  await discoverPackageRootsInto(root, prefix, maxDepth, output);
-  return output.toSorted();
-}
-
-async function discoverGenericProjectRootsUnder(
-  root: string,
-  prefix: string,
-  maxDepth: number,
-): Promise<string[]> {
-  const output: string[] = [];
-  await discoverGenericProjectRootsInto(root, prefix, maxDepth, output);
-  return output.filter((projectRoot) => projectRoot !== prefix).toSorted();
-}
-
-async function discoverPackageRootsInto(
-  root: string,
-  prefix: string,
-  remainingDepth: number,
-  output: string[],
-): Promise<void> {
-  if (remainingDepth < 0 || shouldSkipProjectDir(prefix)) {
-    return;
-  }
-  if (await pathExists(join(root, prefix, "package.json"))) {
-    output.push(prefix);
-  }
-  for (const entry of await safeDirectoryEntries(root, prefix)) {
-    await discoverPackageRootsInto(root, `${prefix}/${entry}`, remainingDepth - 1, output);
-  }
-}
-
-async function discoverGenericProjectRootsInto(
-  root: string,
-  prefix: string,
-  remainingDepth: number,
-  output: string[],
-): Promise<void> {
-  if (remainingDepth < 0 || shouldSkipProjectDir(prefix)) {
-    return;
-  }
-  if (prefix.length > 0) {
-    output.push(prefix);
-  }
-  for (const entry of await safeDirectoryEntries(root, prefix)) {
-    await discoverGenericProjectRootsInto(root, `${prefix}/${entry}`, remainingDepth - 1, output);
-  }
-}
-
-async function expandGenericProjectGlob(root: string, pattern: string): Promise<string[]> {
-  const projects: string[] = [];
-  const segments = pattern.split("/");
-
-  async function visit(base: string, remaining: string[]): Promise<void> {
-    const [segment, ...rest] = remaining;
-    if (segment === undefined) {
-      if (base.length > 0 && (await isSafeDirectory(root, join(root, base)))) {
-        projects.push(base);
-      }
-      return;
+  const paths: string[] = [];
+  async function visit(path: string, depth: number): Promise<void> {
+    if (shouldSkipProjectDir(path)) return;
+    // A recursive package glob includes its base manifest. Directory discovery starts below it.
+    if (
+      target === "package" ? await pathExists(join(root, path, "package.json")) : path !== prefix
+    ) {
+      paths.push(path);
     }
-
-    if (!hasWorkspaceGlob(segment)) {
-      await visit(base.length === 0 ? segment : `${base}/${segment}`, rest);
-      return;
-    }
-
-    if (segment === "**") {
-      await visit(base, rest);
-      for (const entry of await safeDirectoryEntries(root, base)) {
-        await visit(base.length === 0 ? entry : `${base}/${entry}`, remaining);
-      }
-      return;
-    }
-
-    const matcher = globSegmentRegExp(segment);
-    for (const entry of await safeDirectoryEntries(root, base)) {
-      if (matcher.test(entry)) {
-        await visit(base.length === 0 ? entry : `${base}/${entry}`, rest);
-      }
+    if (depth === 0) return;
+    for (const entry of await safeDirectoryEntries(root, path)) {
+      await visit(`${path}/${entry}`, depth - 1);
     }
   }
-
-  await visit("", segments);
-  return projects.toSorted();
+  await visit(prefix, 4);
+  return paths.toSorted();
 }
 
 async function discoverNxProjectJsonPaths(root: string): Promise<string[]> {
