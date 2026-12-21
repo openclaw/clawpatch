@@ -131,8 +131,17 @@ source-group owner in the nearest discovered package-like directory. Explicit
 fallback mapping does not expand an explicit project's declared source scope.
 Workspace and configured excludes, generated files, and symlinks remain excluded.
 
+Workspace declarations in `package.json` and `pnpm-workspace.yaml` support
+brace alternatives such as `packages/{web,api}` and exclusions such as
+`!packages/{demo,legacy}/**`. A brace pattern may contain up to 4,096 characters
+and expand to at most 1,024 paths. Mapping stops with an error if either
+limit is exceeded, so a partial exclusion list cannot change package selection.
+
 When Turborepo metadata is available, mapped workspace features use filtered
-Turbo validation commands such as `pnpm turbo run test --filter web`. Clawpatch
+Turbo validation commands such as `pnpm turbo run test --filter web`. The root
+`packageManager` field takes precedence over lockfile detection. Turbo uses
+`pnpm-workspace.yaml` for pnpm and `package.json` workspaces for npm, Yarn and
+Bun. Packages outside that manifest keep local validation commands. Clawpatch
 does not execute Turbo during mapping and leaves task dependency expansion to
 Turbo when validation commands run.
 
