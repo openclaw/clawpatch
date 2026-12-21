@@ -95,7 +95,7 @@ export function rubyDependencyNames(source: string): Set<string> {
   return names;
 }
 
-function rubyStringLiteral(source: string): string | null {
+export function rubyStringLiteral(source: string): string | null {
   const trimmed = source.trimStart();
   const quoted = /^(['"])(.*?)\1/u.exec(trimmed)?.[2];
   if (quoted !== undefined) {

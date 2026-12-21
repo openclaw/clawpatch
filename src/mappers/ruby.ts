@@ -4,6 +4,7 @@ import { pathExists } from "../fs.js";
 import {
   fileHasRubyShebang,
   rubyDependencyNames,
+  rubyStringLiteral,
   rubyGemspecPaths,
   stripRubyComments,
 } from "../ruby.js";
@@ -207,28 +208,6 @@ async function rubyDependencySource(root: string): Promise<string> {
 function rubyProjectName(source: string): string | null {
   const assignment = /^\s*[A-Za-z_][A-Za-z0-9_]*\.name\s*=\s*(.+)$/mu.exec(source)?.[1];
   return assignment === undefined ? null : rubyStringLiteral(assignment);
-}
-
-function rubyStringLiteral(source: string): string | null {
-  const trimmed = source.trimStart();
-  const quoted = /^(['"])(.*?)\1/u.exec(trimmed)?.[2];
-  if (quoted !== undefined) {
-    return quoted;
-  }
-  const percent = /^%[qQ]([<{[(]|[^A-Za-z0-9\s])/.exec(trimmed)?.[1];
-  if (percent === undefined) {
-    return null;
-  }
-  const close =
-    new Map([
-      ["<", ">"],
-      ["{", "}"],
-      ["[", "]"],
-      ["(", ")"],
-    ]).get(percent) ?? percent;
-  const rest = trimmed.slice(3);
-  const end = rest.indexOf(close);
-  return end === -1 ? null : rest.slice(0, end);
 }
 
 function rubyTrustBoundaries(name: string, dependencies: Set<string>): TrustBoundary[] {

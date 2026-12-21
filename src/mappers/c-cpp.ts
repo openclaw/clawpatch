@@ -12,6 +12,7 @@ import {
   shouldSkip,
   targetLanguageTag,
   withCudaConcurrency,
+  uniqueFileRefs,
 } from "./shared.js";
 import { cCppGroupSeeds } from "./c-cpp-groups.js";
 import { FeatureSeed, MapperContext, SeedFileRef } from "./types.js";
@@ -738,7 +739,7 @@ function stripCOrCppSyntax(source: string): string {
     }
     const raw = rawStringLiteralEnd(source, index);
     if (raw !== null) {
-      stripped += blankLiteral(source.slice(index, raw));
+      stripped += blankSource(source.slice(index, raw));
       index = raw;
       continue;
     }
@@ -757,7 +758,7 @@ function stripCOrCppSyntax(source: string): string {
           break;
         }
       }
-      stripped += blankLiteral(source.slice(start, index));
+      stripped += blankSource(source.slice(start, index));
       continue;
     }
     stripped += source[index];
@@ -807,7 +808,7 @@ function isIdentifierChar(char: string): boolean {
   return /[A-Za-z0-9_]/u.test(char);
 }
 
-function blankLiteral(literal: string): string {
+function blankSource(literal: string): string {
   return literal.replace(/[^\n]/gu, " ");
 }
 
@@ -866,13 +867,13 @@ function stripCMakeComments(source: string): string {
       const start = index;
       const end = source.indexOf(terminator, index + bracketComment[0].length);
       index = end === -1 ? source.length : end + terminator.length;
-      output += blankComment(source.slice(start, index));
+      output += blankSource(source.slice(start, index));
       continue;
     }
     if (source[index] === "#") {
       const end = source.indexOf("\n", index + 1);
       const comment = source.slice(index, end === -1 ? source.length : end);
-      output += blankComment(comment);
+      output += blankSource(comment);
       index = end === -1 ? source.length : end;
       continue;
     }
@@ -880,10 +881,6 @@ function stripCMakeComments(source: string): string {
     index += 1;
   }
   return output;
-}
-
-function blankComment(source: string): string {
-  return source.replace(/[^\n]/gu, " ");
 }
 
 async function automakeTargetSources(
@@ -1116,19 +1113,6 @@ function targetSourceRefs(sources: string[]): Array<{ path: string; reason: stri
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)];
-}
-
-function uniqueFileRefs(values: SeedFileRef[]): SeedFileRef[] {
-  const seen = new Set<string>();
-  const output: SeedFileRef[] = [];
-  for (const value of values) {
-    if (seen.has(value.path)) {
-      continue;
-    }
-    seen.add(value.path);
-    output.push(value);
-  }
-  return output;
 }
 
 function automakeVariableName(target: string): string {

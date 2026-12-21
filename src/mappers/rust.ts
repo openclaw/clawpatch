@@ -1,3 +1,4 @@
+import { globSegmentRegExp, hasWorkspaceGlob } from "./workspace-patterns.js";
 import { stripLineComments } from "../source-comments.js";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   packageTrustBoundaries,
   normalize,
   walk,
+  uniqueFileRefs,
 } from "./shared.js";
 import { FeatureSeed, SeedFileRef } from "./types.js";
 
@@ -247,7 +249,7 @@ async function cargoWorkspace(root: string): Promise<{
     if (!isSafeMemberPattern(member)) {
       continue;
     }
-    if (hasMemberGlob(member)) {
+    if (hasWorkspaceGlob(member)) {
       dirs.push(...(await expandMemberPattern(root, member, excluded)));
     } else if (
       !excluded.has(member) &&
@@ -328,7 +330,7 @@ async function expandMemberPattern(
       }
       return;
     }
-    if (!hasMemberGlob(part)) {
+    if (!hasWorkspaceGlob(part)) {
       await visit(base.length === 0 ? part : `${base}/${part}`, rest);
       return;
     }
@@ -359,15 +361,6 @@ function isSafeMemberPath(path: string): boolean {
 
 function isSafeMemberPattern(path: string): boolean {
   return isSafeMemberPath(path.replace(/[*?]/gu, "x"));
-}
-
-function hasMemberGlob(path: string): boolean {
-  return /[*?]/u.test(path);
-}
-
-function globSegmentRegExp(segment: string): RegExp {
-  const escaped = segment.replace(/[.+^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp(`^${escaped.replace(/\*/gu, "[^/]*").replace(/\?/gu, "[^/]")}$`, "u");
 }
 
 function rustCommandSeed(
@@ -496,19 +489,6 @@ async function hasCargoPackageManifest(root: string, manifestPath: string): Prom
   }
   const manifest = stripLineComments(await readFile(full, "utf8"), "#");
   return cargoSection(manifest, "package").trim().length > 0;
-}
-
-function uniqueFileRefs(refs: SeedFileRef[]): SeedFileRef[] {
-  const seen = new Set<string>();
-  const unique: SeedFileRef[] = [];
-  for (const ref of refs) {
-    if (seen.has(ref.path)) {
-      continue;
-    }
-    seen.add(ref.path);
-    unique.push(ref);
-  }
-  return unique;
 }
 
 function rustModuleDirectory(entryFile: string): string {

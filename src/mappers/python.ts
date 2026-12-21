@@ -1,7 +1,18 @@
 import {
+  matchesWorkspacePatterns,
+  globSegmentRegExp,
+  hasWorkspaceGlob,
+} from "./workspace-patterns.js";
+import {
   pyprojectHasToolSection,
   pythonTomlStringValues,
-  readTomlBracketValue,
+  tomlTable,
+  tomlTablesMatching,
+  tomlArrayAssignments,
+  tomlAssignedValues,
+  tomlAssignedKeysAndValues,
+  requirementNames,
+  setupCfgRequirementNames,
   pythonRequirementName,
 } from "../python-metadata.js";
 import { readFile, readdir } from "node:fs/promises";
@@ -29,14 +40,7 @@ type PythonScript = {
   metadataPath: string;
 };
 
-type FlaskRoute = {
-  filePath: string;
-  functionName: string;
-  routePath: string;
-  methods: string[];
-};
-
-type FastApiRoute = {
+type DecoratedRoute = {
   filePath: string;
   functionName: string;
   routePath: string;
@@ -432,12 +436,14 @@ async function uvWorkspaceMemberDirs(root: string): Promise<string[]> {
     return [];
   }
   const source = await readFile(join(root, "pyproject.toml"), "utf8");
-  const workspace = table(source, "tool.uv.workspace");
+  const workspace = tomlTable(source, "tool.uv.workspace");
   if (workspace.length === 0) {
     return [];
   }
   const members = workspaceArrayValues(workspace, "members");
-  const excludes = workspaceArrayValues(workspace, "exclude").map(workspaceMemberPath);
+  const excludes = workspaceArrayValues(workspace, "exclude")
+    .map(workspaceMemberPath)
+    .filter(isSafeWorkspacePattern);
   const dirs = new Set<string>();
   for (const value of members) {
     const member = workspaceMemberPath(value);
@@ -451,7 +457,7 @@ async function uvWorkspaceMemberDirs(root: string): Promise<string[]> {
       if (
         candidate.length > 0 &&
         candidate !== "." &&
-        !workspaceMemberExcluded(candidate, excludes) &&
+        !matchesWorkspacePatterns(candidate, excludes) &&
         (await isSafeDirectory(root, join(root, candidate))) &&
         (await isSafeFile(root, join(root, candidate, "pyproject.toml")))
       ) {
@@ -463,7 +469,7 @@ async function uvWorkspaceMemberDirs(root: string): Promise<string[]> {
 }
 
 function workspaceArrayValues(source: string, key: string): string[] {
-  return tomlArrayAssignments(source, [key]).flatMap(arrayValues);
+  return tomlArrayAssignments(source, [key]).flatMap(pythonTomlStringValues);
 }
 
 function workspaceMemberPath(path: string): string {
@@ -478,10 +484,6 @@ function isSafeWorkspacePath(path: string): boolean {
   return (
     path.length > 0 && path !== "." && !path.startsWith("/") && !path.split("/").includes("..")
   );
-}
-
-function hasWorkspaceGlob(path: string): boolean {
-  return /[*?]/u.test(path);
 }
 
 async function expandWorkspaceMemberPattern(root: string, pattern: string): Promise<string[]> {
@@ -512,7 +514,7 @@ async function expandWorkspaceMemberPattern(root: string, pattern: string): Prom
       await visit(base.length === 0 ? part : `${base}/${part}`, rest);
       return;
     }
-    const matcher = workspaceGlobSegmentRegExp(part);
+    const matcher = globSegmentRegExp(part);
     for (const entry of await safeWorkspaceEntries(root, base)) {
       if (matcher.test(entry)) {
         await visit(base.length === 0 ? entry : `${base}/${entry}`, rest);
@@ -539,46 +541,6 @@ async function safeWorkspaceEntries(root: string, base: string): Promise<string[
     .toSorted();
 }
 
-function workspaceMemberExcluded(member: string, excludes: string[]): boolean {
-  return excludes.some((exclude) => workspacePatternMatches(exclude, member));
-}
-
-function workspacePatternMatches(pattern: string, member: string): boolean {
-  if (!isSafeWorkspacePattern(pattern)) {
-    return false;
-  }
-  return workspaceGlobMatches(pattern, member);
-}
-
-function workspaceGlobMatches(pattern: string, member: string): boolean {
-  const patternParts = pattern.split("/");
-  const memberParts = member.split("/");
-  function match(patternIndex: number, memberIndex: number): boolean {
-    const part = patternParts[patternIndex];
-    if (part === undefined) {
-      return memberIndex === memberParts.length;
-    }
-    if (part === "**") {
-      return (
-        match(patternIndex + 1, memberIndex) ||
-        (memberIndex < memberParts.length && match(patternIndex, memberIndex + 1))
-      );
-    }
-    const memberPart = memberParts[memberIndex];
-    return (
-      memberPart !== undefined &&
-      workspaceGlobSegmentRegExp(part).test(memberPart) &&
-      match(patternIndex + 1, memberIndex + 1)
-    );
-  }
-  return match(0, 0);
-}
-
-function workspaceGlobSegmentRegExp(segment: string): RegExp {
-  const escaped = segment.replace(/[.+^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp(`^${escaped.replace(/\*/gu, "[^/]*").replace(/\?/gu, "[^/]")}$`, "u");
-}
-
 async function isPythonProject(root: string): Promise<boolean> {
   return (
     (await pathExists(join(root, "pyproject.toml"))) ||
@@ -594,14 +556,15 @@ async function readPythonProjectMetadata(root: string): Promise<PyprojectInfo> {
   if (await pathExists(join(root, "pyproject.toml"))) {
     const source = await readFile(join(root, "pyproject.toml"), "utf8");
     metadata.name =
-      tomlStringValue(table(source, "project"), "name") ??
-      tomlStringValue(table(source, "tool.poetry"), "name");
+      tomlStringValue(tomlTable(source, "project"), "name") ??
+      tomlStringValue(tomlTable(source, "tool.poetry"), "name");
     metadata.scripts.push(
-      ...scriptsFromTable(table(source, "project.scripts"), "pyproject.toml"),
-      ...scriptsFromTable(table(source, "tool.poetry.scripts"), "pyproject.toml"),
+      ...scriptsFromTable(tomlTable(source, "project.scripts"), "pyproject.toml"),
+      ...scriptsFromTable(tomlTable(source, "tool.poetry.scripts"), "pyproject.toml"),
     );
     metadata.hasPytest =
-      table(source, "tool.pytest.ini_options").length > 0 || dependencyNames(source).has("pytest");
+      tomlTable(source, "tool.pytest.ini_options").length > 0 ||
+      dependencyNames(source).has("pytest");
   }
   if (await pathExists(join(root, "setup.cfg"))) {
     const source = await readFile(join(root, "setup.cfg"), "utf8");
@@ -678,7 +641,7 @@ async function pythonRuntimeFileDeclaresVersion(root: string, path: string): Pro
     const source = await readFile(join(root, path), "utf8").catch(() => "");
     return (
       /^\s*requires-python\s*=/mu.test(source) ||
-      tomlStringValue(table(source, "tool.poetry.dependencies"), "python") !== null
+      tomlStringValue(tomlTable(source, "tool.poetry.dependencies"), "python") !== null
     );
   }
   if (name === "setup.cfg") {
@@ -1511,74 +1474,79 @@ async function fastApiRouteSeeds(
     if (!sourceLooksFastApi(source)) {
       continue;
     }
-    const routes = parseFastApiRoutes(filePath, source);
+    const routes = decoratedRoutes(
+      filePath,
+      source,
+      parseFastApiRouterPrefixes(source),
+      startsFastApiRouteDecorator,
+      parseFastApiRouteDecorator,
+    );
     for (const route of routes) {
-      const methodLabel = route.methods.join(",");
-      const tests = associatedTests([route.filePath], testFiles, testCommand);
-      seeds.push({
-        title: `FastAPI route ${methodLabel} ${route.routePath}`,
-        summary:
-          `FastAPI route ${methodLabel} ${route.routePath} handled by ` +
-          `${route.functionName} in ${route.filePath}.`,
-        kind: "route",
-        source: "python-fastapi-route",
-        confidence: "high",
-        entryPath: route.filePath,
-        symbol: route.functionName,
-        route: `${methodLabel} ${route.routePath}`,
-        command: null,
-        ownedFiles: [
-          { path: route.filePath, reason: `FastAPI route handler ${route.functionName}` },
-        ],
-        contextFiles: [
-          ...(await pythonRuntimeContextFiles(root, [route.filePath])),
-          ...tests.map((test) => ({ path: test.path, reason: "associated test" })),
-        ],
-        tests,
-        tags: ["python", "fastapi", "route"],
-        trustBoundaries: fastApiRouteTrustBoundaries(route),
-        testCommand,
-        skipNearbyTests: true,
-      });
+      seeds.push(await decoratedRouteSeed(root, "FastAPI", route, testFiles, testCommand));
     }
   }
   return seeds;
+}
+
+async function decoratedRouteSeed(
+  root: string,
+  framework: "Flask" | "FastAPI",
+  route: DecoratedRoute,
+  testFiles: string[],
+  testCommand: string | null,
+): Promise<FeatureSeed> {
+  const { filePath, functionName } = route;
+  const label = `${route.methods.join(",")} ${route.routePath}`;
+  const title = `${framework} route ${label}`;
+  const tests = associatedTests([filePath], testFiles, testCommand);
+  return {
+    title,
+    summary: `${title} handled by ${functionName} in ${filePath}.`,
+    kind: "route",
+    source: `python-${framework.toLowerCase()}-route`,
+    confidence: "high",
+    entryPath: filePath,
+    symbol: functionName,
+    route: label,
+    command: null,
+    ownedFiles: [{ path: filePath, reason: `${framework} route handler ${functionName}` }],
+    contextFiles: [
+      ...(await pythonRuntimeContextFiles(root, [filePath])),
+      ...tests.map((test) => ({ path: test.path, reason: "associated test" })),
+    ],
+    tests,
+    tags: ["python", framework.toLowerCase(), "route"],
+    trustBoundaries: decoratedRouteTrustBoundaries(route),
+    testCommand,
+    skipNearbyTests: true,
+  };
 }
 
 function sourceLooksFastApi(source: string): boolean {
   return /^\s*(?:from\s+fastapi\s+import\s+|import\s+fastapi\b)/mu.test(source);
 }
 
-function parseFastApiRoutes(filePath: string, source: string): FastApiRoute[] {
-  const routes: FastApiRoute[] = [];
-  const prefixes = parseFastApiRouterPrefixes(source);
-  let pending: Array<{ target: string; routePath: string; methods: string[] }> = [];
+type RouteDecorator = { target: string; routePath: string; methods: string[] };
+
+function decoratedRoutes(
+  filePath: string,
+  source: string,
+  prefixes: ReadonlyMap<string, string | null>,
+  startsDecorator: (line: string) => boolean,
+  parseDecorator: (line: string) => RouteDecorator | null,
+): DecoratedRoute[] {
+  const routes: DecoratedRoute[] = [];
+  let pending: RouteDecorator[] = [];
   let decoratorSource: string | null = null;
   let decoratorDepth = 0;
   for (const line of source.split("\n")) {
     const trimmed = line.trim();
-    if (decoratorSource !== null) {
-      decoratorSource = `${decoratorSource} ${trimmed}`;
+    if (decoratorSource !== null || startsDecorator(trimmed)) {
+      decoratorSource = decoratorSource === null ? trimmed : `${decoratorSource} ${trimmed}`;
       decoratorDepth += parenDelta(trimmed);
       if (decoratorDepth <= 0) {
-        const route = parseFastApiRouteDecorator(decoratorSource);
-        if (route !== null) {
-          pending.push(route);
-        }
-        decoratorSource = null;
-        decoratorDepth = 0;
-      }
-      continue;
-    }
-
-    if (startsFastApiRouteDecorator(trimmed)) {
-      decoratorSource = trimmed;
-      decoratorDepth = parenDelta(trimmed);
-      if (decoratorDepth <= 0) {
-        const route = parseFastApiRouteDecorator(decoratorSource);
-        if (route !== null) {
-          pending.push(route);
-        }
+        const route = parseDecorator(decoratorSource);
+        if (route !== null) pending.push(route);
         decoratorSource = null;
         decoratorDepth = 0;
       }
@@ -1591,7 +1559,7 @@ function parseFastApiRoutes(filePath: string, source: string): FastApiRoute[] {
         routes.push({
           filePath,
           functionName,
-          routePath: combineFastApiPaths(prefixes.get(item.target) ?? "", item.routePath),
+          routePath: combineRoutePaths(prefixes.get(item.target) ?? "", item.routePath),
           methods: item.methods,
         });
       }
@@ -1615,9 +1583,7 @@ function startsFastApiRouteDecorator(line: string): boolean {
   return fastApiRouteDecoratorStartPattern.test(line);
 }
 
-function parseFastApiRouteDecorator(
-  line: string,
-): { target: string; routePath: string; methods: string[] } | null {
+function parseFastApiRouteDecorator(line: string): RouteDecorator | null {
   const match = fastApiRouteDecoratorPattern.exec(line);
   const target = match?.[1];
   const method = match?.[2];
@@ -1704,7 +1670,7 @@ function findBalancedParenthesis(source: string, start: number): number {
   return -1;
 }
 
-function combineFastApiPaths(prefix: string, routePath: string): string {
+function combineRoutePaths(prefix: string, routePath: string): string {
   const cleanPrefix = prefix.trim().replace(/^\/+/u, "").replace(/\/+$/u, "");
   const normalizedPrefix = cleanPrefix.length === 0 ? "" : `/${cleanPrefix}`;
   const cleanPath = routePath.trim().replace(/^\/+/u, "");
@@ -1736,31 +1702,15 @@ async function flaskRouteSeeds(
     if (!hasFlaskDependency && !sourceLooksFlask(source)) {
       continue;
     }
-    const routes = parseFlaskRoutes(filePath, source);
+    const routes = decoratedRoutes(
+      filePath,
+      source,
+      parseFlaskBlueprintPrefixes(source),
+      startsFlaskRouteDecorator,
+      parseFlaskRouteDecorator,
+    );
     for (const route of routes) {
-      const methodLabel = route.methods.join(",");
-      const tests = associatedTests([route.filePath], testFiles, testCommand);
-      seeds.push({
-        title: `Flask route ${methodLabel} ${route.routePath}`,
-        summary: `Flask route ${methodLabel} ${route.routePath} handled by ${route.functionName} in ${route.filePath}.`,
-        kind: "route",
-        source: "python-flask-route",
-        confidence: "high",
-        entryPath: route.filePath,
-        symbol: route.functionName,
-        route: `${methodLabel} ${route.routePath}`,
-        command: null,
-        ownedFiles: [{ path: route.filePath, reason: `Flask route handler ${route.functionName}` }],
-        contextFiles: [
-          ...(await pythonRuntimeContextFiles(root, [route.filePath])),
-          ...tests.map((test) => ({ path: test.path, reason: "associated test" })),
-        ],
-        tests,
-        tags: ["python", "flask", "route"],
-        trustBoundaries: flaskRouteTrustBoundaries(route),
-        testCommand,
-        skipNearbyTests: true,
-      });
+      seeds.push(await decoratedRouteSeed(root, "Flask", route, testFiles, testCommand));
     }
   }
   return seeds;
@@ -1793,75 +1743,11 @@ function sourceLooksFlask(source: string): boolean {
   return /^\s*(?:from\s+flask\s+import\s+|import\s+flask\b)/mu.test(source);
 }
 
-function parseFlaskRoutes(filePath: string, source: string): FlaskRoute[] {
-  const routes: FlaskRoute[] = [];
-  const prefixes = parseFlaskBlueprintPrefixes(source);
-  let pending: Array<{ target: string; routePath: string; methods: string[] }> = [];
-  let decoratorSource: string | null = null;
-  let decoratorDepth = 0;
-  for (const line of source.split("\n")) {
-    const trimmed = line.trim();
-    if (decoratorSource !== null) {
-      decoratorSource = `${decoratorSource} ${trimmed}`;
-      decoratorDepth += parenDelta(trimmed);
-      if (decoratorDepth <= 0) {
-        const route = parseFlaskRouteDecorator(decoratorSource);
-        if (route !== null) {
-          pending.push(route);
-        }
-        decoratorSource = null;
-        decoratorDepth = 0;
-      }
-      continue;
-    }
-
-    if (startsFlaskRouteDecorator(trimmed)) {
-      decoratorSource = trimmed;
-      decoratorDepth = parenDelta(trimmed);
-      if (decoratorDepth <= 0) {
-        const route = parseFlaskRouteDecorator(decoratorSource);
-        if (route !== null) {
-          pending.push(route);
-        }
-        decoratorSource = null;
-        decoratorDepth = 0;
-      }
-      continue;
-    }
-
-    const functionName = /^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/u.exec(line)?.[1];
-    if (functionName !== undefined && pending.length > 0) {
-      for (const item of pending) {
-        routes.push({
-          filePath,
-          functionName,
-          routePath: combineFastApiPaths(prefixes.get(item.target) ?? "", item.routePath),
-          methods: item.methods,
-        });
-      }
-      pending = [];
-      continue;
-    }
-
-    if (
-      pending.length > 0 &&
-      trimmed !== "" &&
-      !trimmed.startsWith("@") &&
-      !trimmed.startsWith("#")
-    ) {
-      pending = [];
-    }
-  }
-  return routes;
-}
-
 function startsFlaskRouteDecorator(line: string): boolean {
   return /^@[A-Za-z_][A-Za-z0-9_.]*\.route\(/u.test(line);
 }
 
-function parseFlaskRouteDecorator(
-  line: string,
-): { target: string; routePath: string; methods: string[] } | null {
+function parseFlaskRouteDecorator(line: string): RouteDecorator | null {
   const match = /^\s*@([A-Za-z_][A-Za-z0-9_.]*)\.route\(\s*(["'])(.*?)\2(.*)\)\s*(?:#.*)?$/u.exec(
     line,
   );
@@ -2085,18 +1971,7 @@ function parenDelta(line: string): number {
   return delta;
 }
 
-function flaskRouteTrustBoundaries(route: FlaskRoute): FeatureSeed["trustBoundaries"] {
-  const boundaries: FeatureSeed["trustBoundaries"] = ["network", "user-input", "serialization"];
-  if (
-    route.methods.some((method) => method !== "GET") ||
-    /(^|\/)(admin|auth|login|token)(\/|$)/iu.test(route.routePath)
-  ) {
-    boundaries.push("auth");
-  }
-  return boundaries;
-}
-
-function fastApiRouteTrustBoundaries(route: FastApiRoute): FeatureSeed["trustBoundaries"] {
+function decoratedRouteTrustBoundaries(route: DecoratedRoute): FeatureSeed["trustBoundaries"] {
   const boundaries: FeatureSeed["trustBoundaries"] = ["network", "user-input", "serialization"];
   if (
     route.methods.some((method) => method !== "GET") ||
@@ -2262,34 +2137,6 @@ async function containsPythonSourceInDirectory(
   return false;
 }
 
-function table(source: string, name: string): string {
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const match = new RegExp(`^\\s*\\[${escapedName}\\]\\s*(?:#.*)?$`, "mu").exec(source);
-  if (match?.index === undefined) {
-    return "";
-  }
-  const rest = source.slice(match.index + match[0].length);
-  const nextSection = tomlHeaderPattern.exec(rest);
-  return nextSection?.index === undefined ? rest : rest.slice(0, nextSection.index);
-}
-
-function tablesMatching(source: string, pattern: RegExp): string[] {
-  const tables: string[] = [];
-  for (const match of source.matchAll(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/gmu)) {
-    const name = match[1];
-    if (name === undefined || !pattern.test(name)) {
-      continue;
-    }
-    const start = match.index + match[0].length;
-    const rest = source.slice(start);
-    const next = tomlHeaderPattern.exec(rest);
-    tables.push(next?.index === undefined ? rest : rest.slice(0, next.index));
-  }
-  return tables;
-}
-
-const tomlHeaderPattern = /^\s*\[\[?[^\]]+\]\]?\s*(?:#.*)?$/mu;
-
 function tomlStringValue(source: string, key: string): string | null {
   const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`^\\s*${escapedKey}\\s*=\\s*(["'])([^"']+)\\1`, "mu").exec(source)?.[2] ?? null;
@@ -2395,7 +2242,7 @@ function iniSection(source: string, sectionName: string): string {
 function dependencyNames(source: string): Set<string> {
   const names = new Set<string>();
   for (const array of tomlArrayAssignments(source, ["dependencies", "dev-dependencies"])) {
-    for (const value of arrayValues(array)) {
+    for (const value of pythonTomlStringValues(array)) {
       const name = pythonRequirementName(value);
       if (name !== null) {
         names.add(name);
@@ -2403,14 +2250,14 @@ function dependencyNames(source: string): Set<string> {
     }
   }
   for (const dependencyTable of [
-    table(source, "tool.uv"),
-    table(source, "tool.pdm.dev-dependencies"),
-    table(source, "tool.poetry.dependencies"),
-    table(source, "tool.poetry.dev-dependencies"),
-    ...tablesMatching(source, /^tool\.hatch\.envs\.[^.]+$/u),
-    ...tablesMatching(source, /^tool\.poetry\.group\.[^.]+\.dependencies$/u),
+    tomlTable(source, "tool.uv"),
+    tomlTable(source, "tool.pdm.dev-dependencies"),
+    tomlTable(source, "tool.poetry.dependencies"),
+    tomlTable(source, "tool.poetry.dev-dependencies"),
+    ...tomlTablesMatching(source, /^tool\.hatch\.envs\.[^.]+$/u),
+    ...tomlTablesMatching(source, /^tool\.poetry\.group\.[^.]+\.dependencies$/u),
   ]) {
-    for (const value of assignedKeysAndValues(dependencyTable)) {
+    for (const value of tomlAssignedKeysAndValues(dependencyTable)) {
       const name = pythonRequirementName(value);
       if (name !== null) {
         names.add(name);
@@ -2418,11 +2265,11 @@ function dependencyNames(source: string): Set<string> {
     }
   }
   for (const dependencyTable of [
-    table(source, "project.optional-dependencies"),
-    table(source, "dependency-groups"),
-    table(source, "tool.pdm.dev-dependencies"),
+    tomlTable(source, "project.optional-dependencies"),
+    tomlTable(source, "dependency-groups"),
+    tomlTable(source, "tool.pdm.dev-dependencies"),
   ]) {
-    for (const value of assignedValues(dependencyTable)) {
+    for (const value of tomlAssignedValues(dependencyTable)) {
       const name = pythonRequirementName(value);
       if (name !== null) {
         names.add(name);
@@ -2430,105 +2277,6 @@ function dependencyNames(source: string): Set<string> {
     }
   }
   return names;
-}
-
-function tomlArrayAssignments(source: string, keys: string[]): string[] {
-  const arrays: string[] = [];
-  for (const key of keys) {
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    for (const match of source.matchAll(new RegExp(`^\\s*${escaped}\\s*=\\s*\\[`, "gmu"))) {
-      arrays.push(readTomlBracketValue(source, match.index + match[0].lastIndexOf("[")));
-    }
-  }
-  return arrays;
-}
-
-function assignedValues(source: string): string[] {
-  const values: string[] = [];
-  for (const match of source.matchAll(/^\s*["']?[^#"'=\s]+["']?\s*=\s*/gmu)) {
-    if (match.index === undefined) {
-      continue;
-    }
-    const valueStart = match.index + match[0].length;
-    const lineEnd = source.indexOf("\n", valueStart);
-    const rawValue = source.slice(valueStart, lineEnd === -1 ? source.length : lineEnd).trim();
-    if (rawValue.startsWith("[")) {
-      values.push(...arrayValues(readTomlBracketValue(source, valueStart)));
-      continue;
-    }
-    values.push(...arrayValues(rawValue));
-  }
-  return values;
-}
-
-function assignedKeysAndValues(source: string): string[] {
-  const values = assignedValues(source);
-  for (const line of source.split("\n")) {
-    const key = /^\s*["']?([^#"'=\s]+)["']?\s*=/u.exec(line)?.[1];
-    if (key !== undefined) {
-      values.push(key);
-    }
-  }
-  return values;
-}
-
-function arrayValues(source: string): string[] {
-  return pythonTomlStringValues(source);
-}
-
-function requirementNames(source: string): Set<string> {
-  return new Set(
-    source
-      .split("\n")
-      .map((line) => pythonRequirementName(line))
-      .filter((name): name is string => name !== null),
-  );
-}
-
-function setupCfgRequirementNames(source: string): Set<string> {
-  const names = new Set<string>();
-  let section = "";
-  let collecting = false;
-  for (const rawLine of source.split("\n")) {
-    const line = rawLine.replace(/\r$/u, "");
-    if (/^\s*(?:#|;|$)/u.test(line)) {
-      continue;
-    }
-    const header = /^\s*\[([^\]]+)\]\s*$/u.exec(line);
-    if (header?.[1] !== undefined) {
-      section = header[1].toLowerCase();
-      collecting = false;
-      continue;
-    }
-    if (section !== "options" && section !== "options.extras_require") {
-      continue;
-    }
-    const assignment = /^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)$/u.exec(line);
-    if (assignment !== null) {
-      const key = assignment[1]?.toLowerCase().replace(/-/gu, "_") ?? "";
-      collecting =
-        section === "options"
-          ? ["install_requires", "setup_requires", "tests_require"].includes(key)
-          : true;
-      if (collecting && assignment[2] !== undefined) {
-        addRequirementNames(names, assignment[2]);
-      }
-      continue;
-    }
-    if (collecting && /^\s+/u.test(line)) {
-      addRequirementNames(names, line);
-    }
-  }
-  return names;
-}
-
-function addRequirementNames(names: Set<string>, value: string): void {
-  for (const part of value.split(",")) {
-    const name = pythonRequirementName(part);
-    if (name !== null) {
-      names.add(name);
-    }
-  }
 }
 
 function uniquePaths(paths: string[]): string[] {

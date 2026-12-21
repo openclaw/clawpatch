@@ -25,6 +25,7 @@ import { rubySeeds } from "./mappers/ruby.js";
 import { rustSeeds } from "./mappers/rust.js";
 import {
   createNearbyTestFinder,
+  uniqueFileRefs,
   PathFilters,
   pathMatchesFilters,
   shouldSkip,
@@ -118,8 +119,8 @@ export async function mapFeatureSeeds(
               (name): name is string => typeof name === "string",
             ),
           );
-    const tests = uniqueTests(
-      filterTests([...(seed.tests ?? []), ...discoveredTests], options.filters),
+    const tests = uniqueFileRefs(
+      filterFileRefs([...(seed.tests ?? []), ...discoveredTests], options.filters),
     );
     const contextFiles = uniqueFileRefs([
       ...filterFileRefs(seed.contextFiles ?? [], options.filters),
@@ -192,36 +193,14 @@ function filterSeed(seed: FeatureSeed, filters: PathFilters | undefined): Featur
   if (entryPath === null) {
     return null;
   }
-  const filteredSeed = {
-    ...seed,
-    entryPath,
-    contextFiles: filterFileRefs(seed.contextFiles ?? [], filters),
-    tests: filterTests(seed.tests ?? [], filters),
-  };
-  if (ownedFiles === undefined) {
-    return filteredSeed;
-  }
-  return { ...filteredSeed, ownedFiles };
+  return { ...seed, entryPath, ...(ownedFiles === undefined ? {} : { ownedFiles }) };
 }
 
-function filterFileRefs(
-  refs: Array<{ path: string; reason: string }>,
+function filterFileRefs<T extends { path: string }>(
+  refs: T[],
   filters: PathFilters | undefined,
-): Array<{ path: string; reason: string }> {
-  if (filters === undefined) {
-    return refs;
-  }
-  return refs.filter((ref) => pathMatchesFilters(ref.path, filters));
-}
-
-function filterTests(
-  tests: Array<{ path: string; command: string | null }>,
-  filters: PathFilters | undefined,
-): Array<{ path: string; command: string | null }> {
-  if (filters === undefined) {
-    return tests;
-  }
-  return tests.filter((test) => pathMatchesFilters(test.path, filters));
+): T[] {
+  return filters === undefined ? refs : refs.filter((ref) => pathMatchesFilters(ref.path, filters));
 }
 
 function featureIdentity(
@@ -258,38 +237,6 @@ function isDisambiguatedCppLibrary(seed: FeatureSeed): boolean {
 
 function disambiguatorFromTitle(title: string): string {
   return title.split(" ").at(-1) ?? title;
-}
-
-function uniqueFileRefs(refs: Array<{ path: string; reason: string }>): Array<{
-  path: string;
-  reason: string;
-}> {
-  const seen = new Set<string>();
-  const output: Array<{ path: string; reason: string }> = [];
-  for (const ref of refs) {
-    if (seen.has(ref.path)) {
-      continue;
-    }
-    seen.add(ref.path);
-    output.push(ref);
-  }
-  return output;
-}
-
-function uniqueTests(tests: Array<{ path: string; command: string | null }>): Array<{
-  path: string;
-  command: string | null;
-}> {
-  const seen = new Set<string>();
-  const output: Array<{ path: string; command: string | null }> = [];
-  for (const test of tests) {
-    if (seen.has(test.path)) {
-      continue;
-    }
-    seen.add(test.path);
-    output.push(test);
-  }
-  return output;
 }
 
 async function collectSeeds(
