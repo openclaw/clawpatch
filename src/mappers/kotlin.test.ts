@@ -3,6 +3,15 @@ import { detectProject } from "../detect.js";
 import { mapFeatures } from "../mapper.js";
 import { fixtureRoot, writeFixture } from "../test-helpers.js";
 
+async function kotlinProject(
+  plugin: "org.jetbrains.kotlin.jvm" | "com.android.application",
+): Promise<string> {
+  const root = await fixtureRoot("clawpatch-kotlin-");
+  await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
+  await writeFixture(root, "build.gradle.kts", `plugins { id("${plugin}") }\n`);
+  return root;
+}
+
 describe("mapFeatures", () => {
   it("maps Kotlin Android semantic roles from framework evidence", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-role-map-");
@@ -227,9 +236,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps server-side Kotlin roles and path fallback evidence", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-server-role-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/OrderController.kt",
@@ -393,9 +400,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not add path-only roles to strong Kotlin server roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-strong-role-path-fallback-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/network/OrderController.kt",
@@ -434,9 +439,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin Spring configuration imports as configuration roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-spring-config-import-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/config/PropsConfig.kt",
@@ -467,9 +470,7 @@ describe("mapFeatures", () => {
   });
 
   it("keeps Kotlin feature IDs stable when confidence changes", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-role-id-stability-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/network/FallbackClient.kt",
@@ -737,9 +738,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps server-side Kotlin declaration role evidence", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-declaration-role-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/ports/PaymentPort.kt",
@@ -883,9 +882,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps nested Gradle roots under settings builds independently", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-settings-nested-root-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -930,9 +927,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not treat Kotlin stdlib return types as framework components", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-stdlib-type-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/util/Timeouts.kt",
@@ -961,9 +956,7 @@ describe("mapFeatures", () => {
   });
 
   it("filters mixed Java/Kotlin module types from Kotlin framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-java-local-type-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/java/com/example/framework/BaseHandler.java",
@@ -997,9 +990,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes with constructor arguments", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-supertype-args-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/Handler.kt",
@@ -1071,9 +1062,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin Spring components as application services", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-spring-component-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/app/BillingComponent.kt",
@@ -1102,9 +1091,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not treat qualified Kotlin annotations as type imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-qualified-annotation-type-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/app/Billing.kt",
@@ -1142,9 +1129,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not treat project-local nested Kotlin types as external frameworks", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-nested-type-map-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/Outer.kt",
@@ -1170,9 +1155,7 @@ describe("mapFeatures", () => {
   });
 
   it("ignores Kotlin role markers inside nested block comments", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-nested-comment-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/Foo.kt",
@@ -1203,9 +1186,7 @@ describe("mapFeatures", () => {
   });
 
   it("keeps Kotlin code after comment markers inside strings", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-string-comment-marker-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/Foo.kt",
@@ -1233,9 +1214,7 @@ describe("mapFeatures", () => {
   });
 
   it("ignores Kotlin role markers inside raw strings", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-raw-string-marker-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/Foo.kt",
@@ -1264,9 +1243,7 @@ describe("mapFeatures", () => {
   });
 
   it("keeps Kotlin role IDs stable when confidence buckets merge", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-role-bucket-stability-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/network/RemoteClient.kt",
@@ -1326,9 +1303,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not treat Java sources from the same Gradle module as external Kotlin framework types", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-java-local-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/java/com/example/core/BaseService.java",
@@ -1411,9 +1386,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not treat same-package nested Kotlin types as external framework types", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-nested-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/Job.kt",
@@ -1447,9 +1420,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not map Compose runtime-only imports as Android UI entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-compose-runtime-only-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/ui/MainViewModel.kt",
@@ -1490,9 +1461,7 @@ describe("mapFeatures", () => {
   });
 
   it("keeps Android UI path fallback for injected base activities", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-android-ui-di-path-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/ui/MainActivity.kt",
@@ -1533,9 +1502,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not add Android path roles after strong framework evidence", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-android-strong-role-path-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/ui/ApiClient.kt",
@@ -1603,9 +1570,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not map Android app utility imports as UI entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-android-app-utility-import-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/notifications/NotificationHelper.kt",
@@ -1638,9 +1603,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not map local Android supertype name collisions as UI entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-android-local-activity-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/domain/LocalActivity.kt",
@@ -1669,9 +1632,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin Apache HTTP imports as external clients", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-apache-http-client-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/client/LegacyClient.kt",
@@ -1701,9 +1662,7 @@ describe("mapFeatures", () => {
   });
 
   it("keeps injected Android data consumers in data role path fallback", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-android-injected-data-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("com.android.application") }\n');
+    const root = await kotlinProject("com.android.application");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/data/UserRepository.kt",
@@ -1740,9 +1699,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not map Retrofit client annotations as server web entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-retrofit-annotation-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/client/ApiClient.kt",
@@ -1783,9 +1740,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not map qualified custom web-like annotations as server web entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-custom-qualified-web-annotation-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/LocalController.kt",
@@ -1815,9 +1770,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps fully qualified Kotlin JAX-RS annotations as server web entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-qualified-jaxrs-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/OrderResource.kt",
@@ -1844,9 +1797,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps later fully qualified Kotlin JAX-RS annotations as server web entrypoints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-qualified-jaxrs-after-custom-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/OrderResource.kt",
@@ -1874,9 +1825,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps fully qualified Kotlin return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-qualified-return-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/OrderResource.kt",
@@ -1906,9 +1855,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes after the first line of a declaration", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-multiline-supertypes-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/Worker.kt",
@@ -1943,9 +1890,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes before generic where constraints", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-where-supertype-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/ApiRoute.kt",
@@ -1976,9 +1921,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not strip where package segments from Kotlin supertypes", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-where-package-supertype-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/where/Route.kt",
@@ -2005,9 +1948,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps bodyless Kotlin supertypes before top-level functions", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-bodyless-supertype-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2039,9 +1980,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps bodyless Kotlin supertypes before expect and actual declarations", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-bodyless-supertype-expect-actual-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2073,9 +2012,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps bodyless Kotlin supertypes before modified top-level functions", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-bodyless-supertype-suspend-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2107,9 +2044,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps bodyless Kotlin supertypes before top-level type aliases", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-bodyless-supertype-typealias-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2141,9 +2076,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin return types after function-typed parameters", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-function-param-return-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/Router.kt",
@@ -2175,9 +2108,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve Kotlin built-in return types through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-builtin-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/OrderController.kt",
@@ -2219,9 +2150,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve Kotlin default return types through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-default-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2252,9 +2181,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve Kotlin range return types through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-range-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/RangeController.kt",
@@ -2296,9 +2223,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve dotted Kotlin built-in return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-dotted-builtin-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/Entries.kt",
@@ -2327,9 +2252,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve local lowercase dotted Kotlin return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-lowercase-dotted-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/Routes.kt",
@@ -2355,9 +2278,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve imported local lowercase dotted Kotlin return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-imported-local-lowercase-dotted-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/routes/Routes.kt",
@@ -2391,9 +2312,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve wildcard-imported local lowercase dotted Kotlin return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-wildcard-local-lowercase-dotted-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/routes/Routes.kt",
@@ -2427,9 +2346,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve JVM default return types through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-jvm-default-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2460,9 +2377,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve explicitly imported Kotlin stdlib return types as framework roles", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-stdlib-direct-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/time/Timer.kt",
@@ -2493,9 +2408,7 @@ describe("mapFeatures", () => {
   });
 
   it("resolves explicit Kotlin imports that shadow default built-in names", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-explicit-builtin-shadow-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/api/Controller.kt",
@@ -2525,9 +2438,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve local Kotlin declarations through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2560,9 +2471,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve package-local Kotlin declarations through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-package-local-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/Job.kt",
@@ -2598,9 +2507,7 @@ describe("mapFeatures", () => {
   });
 
   it("prefers local Kotlin wildcard declarations over earlier external wildcards", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-wildcard-precedence-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/Job.kt",
@@ -2637,9 +2544,7 @@ describe("mapFeatures", () => {
   });
 
   it("skips non-matching local Kotlin wildcard imports before external wildcards", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-local-wildcard-skip-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/local/Other.kt",
@@ -2675,9 +2580,7 @@ describe("mapFeatures", () => {
   });
 
   it("skips non-external Kotlin wildcard imports before external wildcards", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-non-external-wildcard-skip-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2708,9 +2611,7 @@ describe("mapFeatures", () => {
   });
 
   it("does not resolve same-package Java declarations through wildcard imports", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-java-wildcard-type-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/java/com/example/jobs/Job.java",
@@ -2746,9 +2647,7 @@ describe("mapFeatures", () => {
   });
 
   it("preserves path roles for Kotlin interfaces", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-interface-path-roles-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/network/RemoteApi.kt",
@@ -2800,9 +2699,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes after annotated primary constructors", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-annotated-constructor-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2831,9 +2728,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes after visibility-before-annotation constructors", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-constructor-modifier-order-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2862,9 +2757,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes after function-typed constructor parameters", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-function-param-constructor-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2892,9 +2785,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes with constructor call commas", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-supertype-call-comma-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
@@ -2922,9 +2813,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps Kotlin supertypes with named constructor arguments", async () => {
-    const root = await fixtureRoot("clawpatch-kotlin-supertype-named-arg-");
-    await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
-    await writeFixture(root, "build.gradle.kts", 'plugins { id("org.jetbrains.kotlin.jvm") }\n');
+    const root = await kotlinProject("org.jetbrains.kotlin.jvm");
     await writeFixture(
       root,
       "src/main/kotlin/com/example/jobs/JobFactory.kt",
