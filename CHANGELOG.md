@@ -2,6 +2,8 @@
 
 ## 0.8.6 - Unreleased
 
+- Ignore stray `null` lines in ACPX responses so a valid review can still be read.
+
 - Accept Git refs containing `+` or reflog syntax such as `HEAD@{1}` for `--since`. Thanks @BalderSKY! #284
 
 - Respect brace alternatives in Node and React workspace paths and exclusions. Select Turbo filters from the declared package manager’s workspace. Thanks @BalderSKY! #285

@@ -118,11 +118,7 @@ async function runAcpxJson<T>(
     { trimOutput: false, timeoutMs: acpxTimeoutMs() },
   );
   if (result.exitCode !== 0) {
-    throw new ClawpatchError(
-      acpxFailureMessage(result.stdout, result.stderr, result.exitCode),
-      acpxExitCode(result.stdout, result.stderr, result.exitCode),
-      "provider-failure",
-    );
+    throw acpxFailure(result.stdout, result.stderr, result.exitCode);
   }
   return parseAcpxJsonOutput(result.stdout, parseOutput);
 }
@@ -145,32 +141,16 @@ function buildAcpxPrompt(prompt: string, schema: object, permission: "read" | "a
   );
 }
 
-// Map acpx promptResult.stopReason -> ClawpatchError code/exit pair.
-// `end_turn` is the only successful reason; everything else surfaces as a
-// typed error so callers can distinguish cancellation / refusal / truncation
-// from an actual envelope-shape regression.
-//
-// Source: acpx/src/runtime/engine/manager.ts emits the terminal JSON-RPC
-// response `{"jsonrpc":"2.0","id":N,"result":{"stopReason":<reason>,...}}`
-// for every `session/prompt`. Known reasons in acpx 0.8.0 / claude-agent-acp
-// 0.31.4 are `end_turn | cancelled | refusal | max_tokens | max_turn_requests`
-// (plus the older `max_turns_exceeded` spelling seen in agent-driven turn loops).
-const ACPX_STOP_REASON_CODES: Record<string, string> = {
-  cancelled: "agent-cancelled",
-  refusal: "agent-refused",
-  max_tokens: "agent-truncated",
-  max_turn_requests: "agent-truncated",
-  max_turns_exceeded: "agent-truncated",
-};
-const ACPX_STOP_EXIT_CODES: Record<string, number> = {
-  cancelled: 1,
-  refusal: 1,
-  max_tokens: 8,
-  max_turn_requests: 8,
-  max_turns_exceeded: 8,
-};
+// Older agents also use max_turns_exceeded for a truncated response.
+const stopReasons = new Map<string, [string, number]>([
+  ["cancelled", ["agent-cancelled", 1]],
+  ["refusal", ["agent-refused", 1]],
+  ["max_tokens", ["agent-truncated", 8]],
+  ["max_turn_requests", ["agent-truncated", 8]],
+  ["max_turns_exceeded", ["agent-truncated", 8]],
+]);
 
-export function extractAcpxJson(stdout: string): unknown {
+function extractAcpxJson(stdout: string): unknown {
   const { candidates, observedKinds, terminalStopReason } = acpxJsonCandidates(stdout, false);
   return parseAcpxJsonCandidates(candidates, observedKinds, terminalStopReason, (output) => output);
 }
@@ -188,11 +168,7 @@ function acpxJsonCandidates(
   const messageChunks: string[] = [];
   const thoughtChunks: string[] = [];
   const observedKinds = new Set<string>();
-  // Last-seen terminal JSON-RPC response envelope: `{id, result: {stopReason, ...}}`.
-  // acpx emits exactly one per `session/prompt` turn (see
-  // acpx/src/runtime/engine/manager.ts). If this is anything other than
-  // "end_turn" the agent is telling us the turn produced no answer, and we
-  // should surface a typed error instead of trying to parse chunks.
+  // The last terminal response belongs to the final retry.
   let terminalStopReason: string | undefined;
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
@@ -216,15 +192,8 @@ function acpxJsonCandidates(
     } catch {
       continue;
     }
-    if (
-      env !== null &&
-      typeof env === "object" &&
-      Object.prototype.hasOwnProperty.call(env, "id") &&
-      env.result !== undefined &&
-      env.result !== null &&
-      typeof env.result === "object" &&
-      typeof env.result.stopReason === "string"
-    ) {
+    if (env === null || typeof env !== "object") continue;
+    if (Object.hasOwn(env, "id") && typeof env.result?.stopReason === "string") {
       terminalStopReason = env.result.stopReason;
     }
     if (env.method !== "session/update") {
@@ -272,8 +241,7 @@ function parseAcpxJsonCandidates<T>(
   parseOutput: (output: unknown) => T,
 ): T {
   if (terminalStopReason !== undefined && terminalStopReason !== "end_turn") {
-    const code = ACPX_STOP_REASON_CODES[terminalStopReason] ?? "agent-cancelled";
-    const exit = ACPX_STOP_EXIT_CODES[terminalStopReason] ?? 8;
+    const [code, exit] = stopReasons.get(terminalStopReason) ?? ["agent-cancelled", 8];
     throw new ClawpatchError(
       `acpx prompt did not complete: stopReason="${terminalStopReason}". ` +
         `Observed envelope kinds: [${[...observedKinds].join(", ")}].`,
@@ -298,21 +266,18 @@ function parseAcpxJsonCandidates<T>(
     );
   }
 
-  let lastErr: unknown;
+  let reason = "no JSON object found";
   for (const candidate of candidates) {
-    const text = candidate.trim();
     try {
-      const parsed = extractJson(text);
-      if (parsed !== null) {
-        return parseOutput(parsed);
-      }
-      throw new Error("no JSON object found");
-    } catch (err) {
-      lastErr = err;
+      const parsed = extractJson(candidate.trim());
+      if (parsed !== null) return parseOutput(parsed);
+      reason = "no JSON object found";
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
     }
   }
   throw new ClawpatchError(
-    `acpx provider produced unparseable JSON: ${(lastErr as Error).message}. ` +
+    `acpx provider produced unparseable JSON: ${reason}. ` +
       `Observed envelope kinds: [${[...observedKinds].join(", ")}]. ` +
       `acpx envelope shape may have changed since clawpatch was tested ` +
       `against ${ACPX_TESTED_VERSIONS}. Check the installed acpx version.`,
@@ -336,16 +301,13 @@ function chunkSuffixCandidates(chunks: string[]): string[] {
   return candidates;
 }
 
-function acpxFailureMessage(stdout: string, stderr: string, exitCode: number | null): string {
+function acpxFailure(stdout: string, stderr: string, exitCode: number | null): ClawpatchError {
   const error = extractAcpxError(stdout);
-  if (error !== null) {
-    return `acpx provider failed: ${error}`;
-  }
-  const stderrPreview = safeProviderPreview(stderr);
-  if (stderrPreview.length > 0) {
-    return `acpx provider failed: ${stderrPreview}`;
-  }
-  return `acpx provider failed with exit code ${exitCode ?? "unknown"}`;
+  const detail = error ?? safeProviderPreview(stderr);
+  const message = detail
+    ? `acpx provider failed: ${detail}`
+    : `acpx provider failed with exit code ${exitCode ?? "unknown"}`;
+  return new ClawpatchError(message, acpxExitCode(`${stderr}\n${error ?? ""}`), "provider-failure");
 }
 
 function extractAcpxError(stdout: string): string | null {
@@ -393,8 +355,7 @@ function stringPart(label: string, value: unknown, maxLength = 80): string {
   return preview.length === 0 ? "" : `${label}=${preview}`;
 }
 
-function acpxExitCode(stdout: string, stderr: string, exitCode: number | null): number {
-  const combined = `${stderr}\n${extractAcpxError(stdout) ?? ""}`;
+function acpxExitCode(combined: string): number {
   if (/auth|login|api key|not authenticated|AUTH_REQUIRED/iu.test(combined)) {
     return 4;
   }
@@ -403,9 +364,6 @@ function acpxExitCode(stdout: string, stderr: string, exitCode: number | null): 
   }
   if (/acpx: command not found|spawn acpx ENOENT/iu.test(combined)) {
     return 4;
-  }
-  if (exitCode === 3 || exitCode === 124 || /TIMEOUT|timed out/iu.test(combined)) {
-    return 1;
   }
   return 1;
 }
@@ -424,7 +382,7 @@ function acpxPromptRetries(): number {
 }
 
 export const acpxTesting = {
-  acpxFailureMessage,
+  acpxFailure,
   acpxPromptRetries,
   buildAcpxJsonArgs,
   extractAcpxJson,

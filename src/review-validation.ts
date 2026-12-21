@@ -1,7 +1,13 @@
 import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { ClawpatchError } from "./errors.js";
-import { REVIEW_PROMPT_FILE_CHAR_LIMIT, type ReviewPromptManifest } from "./prompt.js";
+import {
+  REVIEW_PROMPT_FILE_CHAR_LIMIT,
+  isInside,
+  normalizePromptPath,
+  splitReviewLines,
+  type ReviewPromptManifest,
+} from "./prompt.js";
 import type { DroppedFinding } from "./provider-types.js";
 import { providerSample } from "./provider-sample.js";
 import {
@@ -11,54 +17,30 @@ import {
 } from "./registry-verifier.js";
 import { ReviewOutput } from "./types.js";
 
-/**
- * Optional post-validation hook: receives a finding that has already
- * passed schema and evidence checks, returns a drop reason if the
- * finding's central claim is independently refuted, or null to keep it.
- *
- * The default implementation, when enabled by config, runs the npm
- * registry verifier — see `src/registry-verifier.ts`. Callers may inject
- * a stub for testing or provide a different verifier (e.g. PyPI) without
- * touching the partitioning logic here.
- */
+// Only independently refuted findings are dropped after evidence validation.
 export type FindingPostValidator = (
   finding: ReviewOutput["findings"][number],
 ) => Promise<{ dropReason: string } | null>;
 
 export type ValidatePartitionedOptions = {
-  /**
-   * Optional post-validation hook applied to findings that have already
-   * passed schema + evidence validation. Findings the hook returns a
-   * drop reason for are partitioned into `droppedFindings` with
-   * `layer: "registry-verifier"` instead of being kept.
-   */
   postValidator?: FindingPostValidator;
 };
 
-/**
- * Runs evidence validation per finding and partitions failures instead
- * of throwing on the first bad finding. Callers receive only the validated findings plus a list
- * of {@link DroppedFinding}s describing why each rejection occurred. The
- * caller is then free to surface drops as non-fatal run errors instead
- * of losing the whole feature.
- */
 export async function validateReviewOutputPartitioned(
   root: string,
   manifest: ReviewPromptManifest,
   output: ReviewOutput,
   options: ValidatePartitionedOptions = {},
 ): Promise<{ findings: ReviewOutput["findings"]; droppedFindings: DroppedFinding[] }> {
-  const included = includedReviewPaths(manifest);
   const promptFiles = new Map(
-    manifest.includedFiles.map((file) => [normalizePath(file.path), file]),
+    manifest.includedFiles.map((file) => [normalizePromptPath(file.path), file]),
   );
   const cache = new Map<string, Promise<string>>();
   const validFindings: ReviewOutput["findings"] = [];
   const droppedFindings: DroppedFinding[] = [];
-  for (let idx = 0; idx < output.findings.length; idx += 1) {
-    const finding = output.findings[idx]!;
+  for (const [idx, finding] of output.findings.entries()) {
     try {
-      await validateFinding(root, finding, included, promptFiles, cache);
+      await validateFinding(root, finding, promptFiles, cache);
     } catch (error: unknown) {
       if (error instanceof ClawpatchError && error.code === "malformed-output") {
         droppedFindings.push({
@@ -88,17 +70,6 @@ export async function validateReviewOutputPartitioned(
   return { findings: validFindings, droppedFindings };
 }
 
-/**
- * Build a `FindingPostValidator` that runs the npm registry verifier
- * with a shared per-call cache. Returned validator returns a drop
- * decision when the finding's "X@Y is unpublished" claim is contradicted
- * by the registry, or null to keep the finding.
- *
- * `verifierOptions` lets callers inject a stub fetch (testing) or
- * override the registry base URL (corporate mirror). The cache is
- * managed internally so concurrent finding validations within one call
- * deduplicate identical registry lookups.
- */
 export function buildRegistryVerifierValidator(
   verifierOptions: RegistryVerifierOptions = {},
 ): FindingPostValidator {
@@ -110,7 +81,6 @@ export function buildRegistryVerifierValidator(
 async function validateFinding(
   root: string,
   finding: ReviewOutput["findings"][number],
-  included: ReadonlySet<string>,
   promptFiles: Map<string, ReviewPromptManifest["includedFiles"][number]>,
   cache: Map<string, Promise<string>>,
 ): Promise<void> {
@@ -118,27 +88,21 @@ async function validateFinding(
     throwMalformed(`finding "${finding.title}" has no evidence`);
   }
   for (const evidence of finding.evidence) {
-    assertIncludedPath(evidence.path, included, "evidence file");
-    const promptFile = promptFiles.get(normalizePath(evidence.path));
-    if (promptFile === undefined || !promptFile.readable) {
+    const path = normalizePromptPath(evidence.path);
+    if (path.startsWith("../") || isAbsolute(path)) {
+      throwMalformed(`evidence file escapes repository root: ${evidence.path}`);
+    }
+    const promptFile = promptFiles.get(path);
+    if (promptFile === undefined) {
+      throwMalformed(`evidence file was not included in review context: ${evidence.path}`);
+    }
+    if (!promptFile.readable) {
       throwMalformed(`evidence file was not readable in review context: ${evidence.path}`);
     }
-    const contents = await fileContents(root, evidence.path, promptFile.truncated, cache);
+    const contents = await fileContents(root, path, promptFile.truncated, cache);
     assertVerifiableEvidence(evidence);
     assertLineRange(contents, evidence, promptFile);
     assertQuote(contents, evidence);
-  }
-}
-
-function includedReviewPaths(manifest: ReviewPromptManifest): Set<string> {
-  return new Set(manifest.includedFiles.map((file) => normalizePath(file.path)));
-}
-
-function assertIncludedPath(path: string, included: ReadonlySet<string>, label: string): void {
-  const normalized = normalizePath(path);
-  assertSafePath(path, label);
-  if (!included.has(normalized)) {
-    throwMalformed(`${label} was not included in review context: ${path}`);
   }
 }
 
@@ -152,26 +116,18 @@ function assertVerifiableEvidence(
   }
 }
 
-function assertSafePath(path: string, label: string): void {
-  const normalized = normalizePath(path);
-  if (normalized.startsWith("../") || isAbsolute(normalized)) {
-    throwMalformed(`${label} escapes repository root: ${path}`);
-  }
-}
-
 async function fileContents(
   root: string,
   path: string,
   truncated: boolean,
   cache: Map<string, Promise<string>>,
 ): Promise<string> {
-  const normalized = normalizePath(path);
-  const key = `${normalized}\0${truncated ? "truncated" : "full"}`;
+  const key = `${path}\0${truncated ? "truncated" : "full"}`;
   const existing = cache.get(key);
   if (existing !== undefined) {
     return existing;
   }
-  const loaded = readIncludedFile(root, normalized, truncated);
+  const loaded = readIncludedFile(root, path, truncated);
   cache.set(key, loaded);
   return loaded;
 }
@@ -204,7 +160,7 @@ function assertLineRange(
   if (startLine > endLine) {
     throwMalformed(`evidence line range is inverted: ${evidence.path}:${startLine}-${endLine}`);
   }
-  const lineCount = reviewLineCount(contents);
+  const lineCount = splitReviewLines(contents).length;
   if (endLine > lineCount) {
     throwMalformed(
       `evidence line range exceeds file length: ${evidence.path}:${startLine}-${endLine}`,
@@ -225,14 +181,6 @@ function rangeIncluded(
   return ranges.some((range) => startLine >= range.startLine && endLine <= range.endLine);
 }
 
-function reviewLineCount(contents: string): number {
-  if (contents.length === 0) {
-    return 1;
-  }
-  const lines = contents.split("\n").length;
-  return contents.endsWith("\n") ? lines - 1 : lines;
-}
-
 function assertQuote(
   contents: string,
   evidence: ReviewOutput["findings"][number]["evidence"][number],
@@ -251,15 +199,6 @@ function assertQuote(
   if (!target.includes(quote) && !compactWhitespace(target).includes(compactWhitespace(quote))) {
     throwMalformed(`evidence quote does not match file contents: ${evidence.path}`);
   }
-}
-
-function isInside(root: string, candidate: string): boolean {
-  const relativePath = relative(root, candidate);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
-}
-
-function normalizePath(path: string): string {
-  return path.replace(/\\/gu, "/").replace(/^\.\/+/u, "");
 }
 
 function compactWhitespace(value: string): string {

@@ -4,25 +4,11 @@ import { join } from "node:path";
 import { runCommandArgs } from "../exec.js";
 import { ClawpatchError } from "../errors.js";
 import { safeProviderPreview } from "../provider-json.js";
-import { parseOrThrow, parseReviewOutput } from "../provider-output.js";
+import { jsonProvider, type ProviderRequest } from "../provider-operations.js";
 import { providerTimeoutMs } from "../provider-runtime.js";
-import {
-  agentMapJsonSchema,
-  fixPlanJsonSchema,
-  reviewJsonSchema,
-  revalidateJsonSchema,
-} from "../provider-schema.js";
-import type { PartitionedReviewOutput, Provider, ProviderOptions } from "../provider-types.js";
+import type { ProviderOptions } from "../provider-types.js";
+import type { ReasoningEffort } from "../types.js";
 import { compareSemanticVersions } from "../provider-version.js";
-import {
-  AgentMapOutput,
-  FixPlanOutput,
-  RevalidateOutput,
-  agentMapOutputSchema,
-  fixPlanOutputSchema,
-  revalidateOutputSchema,
-  type ReasoningEffort,
-} from "../types.js";
 
 const CLAUDE_DEFAULT_TIMEOUT_MS = 180_000;
 const CLAUDE_READ_ONLY_TOOLS = "Read,Grep,Glob";
@@ -65,80 +51,55 @@ const CLAUDE_AUTH_ENV_KEYS = [
   "AWS_WEB_IDENTITY_TOKEN_FILE",
 ] as const;
 
-export const claudeProvider: Provider = {
-  name: "claude",
-  async check(root: string): Promise<string> {
-    const authContext = claudeAuthContext();
-    const result = await runClaudeCommand(["--version"], root, undefined, {
-      includeAuth: false,
-      authContext,
-      timeoutMs: claudeTimeoutMs(),
-    });
-    if (result.exitCode !== 0) {
-      throw new ClawpatchError("claude CLI not available", 4, "provider-auth");
-    }
-    const version = result.stdout.trim() || result.stderr.trim();
-    assertClaudeVersionAllowed(version);
-    assertClaudeAuthContextSupported(version, authContext);
-    if (authContext === "host") {
-      const output = await runClaudeJson(
-        root,
-        "Return ok=true to confirm this provider invocation is authenticated.",
-        { model: null, reasoningEffort: null, skipGitRepoCheck: false },
-        CLAUDE_AUTH_SMOKE_SCHEMA,
-        true,
-      );
-      if (
-        typeof output !== "object" ||
-        output === null ||
-        (output as Record<string, unknown>)["ok"] !== true
-      ) {
-        throw new ClawpatchError(
-          "claude provider auth smoke returned an invalid result",
-          8,
-          "malformed-output",
-        );
-      }
-    }
-    return version;
-  },
-  async map(root: string, prompt: string, options: ProviderOptions): Promise<AgentMapOutput> {
-    const output = await runClaudeJson(root, prompt, options, agentMapJsonSchema, true);
-    return parseOrThrow(agentMapOutputSchema, output, "claude agent-map");
-  },
-  async review(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<PartitionedReviewOutput> {
-    const output = await runClaudeJson(root, prompt, options, reviewJsonSchema, true);
-    return parseReviewOutput(output);
-  },
-  async fix(root: string, prompt: string, options: ProviderOptions): Promise<FixPlanOutput> {
-    const output = await runClaudeJson(root, prompt, options, fixPlanJsonSchema, false);
-    return parseOrThrow(fixPlanOutputSchema, output, "claude fix-plan");
-  },
-  async revalidate(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<RevalidateOutput> {
-    const output = await runClaudeJson(root, prompt, options, revalidateJsonSchema, true);
-    return parseOrThrow(revalidateOutputSchema, output, "claude revalidate");
-  },
-};
+export const claudeProvider = jsonProvider("claude", runClaudeJson, checkClaude);
 
-async function runClaudeJson(
+async function checkClaude(root: string): Promise<string> {
+  const authContext = claudeAuthContext();
+  const version = await checkedClaudeVersion(root, authContext);
+  if (authContext === "host") {
+    const output = await invokeClaude(
+      root,
+      "Return ok=true to confirm this provider invocation is authenticated.",
+      { model: null, reasoningEffort: null, skipGitRepoCheck: false },
+      CLAUDE_AUTH_SMOKE_SCHEMA,
+      true,
+      authContext,
+    );
+    if (
+      typeof output !== "object" ||
+      output === null ||
+      (output as Record<string, unknown>)["ok"] !== true
+    ) {
+      throw new ClawpatchError(
+        "claude provider auth smoke returned an invalid result",
+        8,
+        "malformed-output",
+      );
+    }
+  }
+  return version;
+}
+
+async function runClaudeJson({
+  root,
+  prompt,
+  options,
+  schema,
+  readOnly,
+}: ProviderRequest): Promise<unknown> {
+  const authContext = claudeAuthContext();
+  await checkedClaudeVersion(root, authContext);
+  return invokeClaude(root, prompt, options, schema, readOnly, authContext);
+}
+
+async function invokeClaude(
   root: string,
   prompt: string,
   options: ProviderOptions,
   schema: object,
   readOnly: boolean,
+  authContext: ClaudeAuthContext,
 ): Promise<unknown> {
-  const authContext = claudeAuthContext();
-  const version = await claudeVersion(root, authContext);
-  assertClaudeVersionAllowed(version);
-  assertClaudeAuthContextSupported(version, authContext);
   const args = claudeArgs(schema, options, readOnly, authContext);
   const result = await runClaudeCommand(args, root, prompt, {
     includeAuth: true,
@@ -146,16 +107,12 @@ async function runClaudeJson(
     timeoutMs: claudeTimeoutMs(),
   });
   if (result.exitCode !== 0) {
-    throw new ClawpatchError(
-      claudeFailureMessage(result.stdout, result.stderr, result.exitCode),
-      claudeExitCode(result.stdout, result.stderr, result.exitCode),
-      "provider-failure",
-    );
+    throw claudeFailure(result.stdout, result.stderr, result.exitCode);
   }
   return extractClaudeStructuredOutput(result.stdout);
 }
 
-async function claudeVersion(root: string, authContext: ClaudeAuthContext): Promise<string> {
+async function checkedClaudeVersion(root: string, authContext: ClaudeAuthContext): Promise<string> {
   const result = await runClaudeCommand(["--version"], root, undefined, {
     includeAuth: false,
     authContext,
@@ -164,7 +121,10 @@ async function claudeVersion(root: string, authContext: ClaudeAuthContext): Prom
   if (result.exitCode !== 0) {
     throw new ClawpatchError("claude CLI not available", 4, "provider-auth");
   }
-  return result.stdout.trim() || result.stderr.trim();
+  const version = result.stdout.trim() || result.stderr.trim();
+  assertClaudeVersionAllowed(version);
+  assertClaudeAuthContextSupported(version, authContext);
+  return version;
 }
 
 function claudeArgs(
@@ -353,7 +313,7 @@ function claudeStructuredOutput(value: unknown): { found: boolean; value: unknow
     const message = claudeEnvelopeErrorCode(record["error"]) ?? "provider-error";
     throw new ClawpatchError(
       `claude provider error: ${message}`,
-      claudeExitCode("", message, 1),
+      claudeFailureCode(message),
       "provider-failure",
     );
   }
@@ -454,31 +414,22 @@ function parseJsonObject(text: string): { found: boolean; value: unknown } {
   }
 }
 
-function claudeFailureMessage(stdout: string, stderr: string, exitCode: number | null): string {
-  if (exitCode === 124 || /timed out/iu.test(stderr)) {
-    return "claude provider timed out";
-  }
+function claudeFailure(stdout: string, stderr: string, exitCode: number | null): ClawpatchError {
   const signal = claudeFailureSignal(stdout);
-  const combined = `${stderr}\n${signal}`;
-  if (
-    /auth|login|api key|unauthorized|authentication|oauth|not authenticated|not[- ]logged[- ]in|api_error_status=(?:401|403)\b/iu.test(
-      combined,
-    )
-  ) {
-    return claudeFailureWithSignal("claude provider auth/config failed", signal);
+  const code = claudeFailureCode(`${stderr}\n${signal}`);
+  if (exitCode === 124 || /timed out/iu.test(stderr)) {
+    return new ClawpatchError("claude provider timed out", code, "provider-failure");
   }
-  if (/quota|rate.?limit|billing|credit|api_error_status=(?:402|429)\b/iu.test(combined)) {
-    return claudeFailureWithSignal("claude provider quota/rate-limit failed", signal);
-  }
-  return signal.length === 0 ? "claude provider failed" : `claude provider failed: ${signal}`;
+  const message =
+    code === 4
+      ? "claude provider auth/config failed"
+      : code === 5
+        ? "claude provider quota/rate-limit failed"
+        : "claude provider failed";
+  return new ClawpatchError(signal ? `${message}: ${signal}` : message, code, "provider-failure");
 }
 
-function claudeFailureWithSignal(message: string, signal: string): string {
-  return signal.length === 0 ? message : `${message}: ${signal}`;
-}
-
-function claudeExitCode(stdout: string, stderr: string, exitCode: number | null): number {
-  const combined = `${stderr}\n${claudeFailureSignal(stdout)}`;
+function claudeFailureCode(combined: string): number {
   if (
     /auth|login|api key|unauthorized|authentication|oauth|not authenticated|not[- ]logged[- ]in|api_error_status=(?:401|403)\b/iu.test(
       combined,
@@ -488,9 +439,6 @@ function claudeExitCode(stdout: string, stderr: string, exitCode: number | null)
   }
   if (/quota|rate.?limit|billing|credit|api_error_status=(?:402|429)\b/iu.test(combined)) {
     return 5;
-  }
-  if (exitCode === 124 || /timed out/iu.test(combined)) {
-    return 1;
   }
   return 1;
 }
@@ -563,8 +511,7 @@ export const claudeTesting = {
   claudeAuthContext,
   claudeEffort,
   claudeEnv,
-  claudeExitCode,
-  claudeFailureMessage,
+  claudeFailure,
   claudeTimeoutMs,
   extractClaudeStructuredOutput,
   parseClaudeVersion,
