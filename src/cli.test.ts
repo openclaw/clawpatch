@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { helpText, parseArgs } from "./cli.js";
 
@@ -44,6 +45,15 @@ Global flags:
   -h, --help
   --version
 `);
+  });
+
+  it("keeps the website command list in sync with help", async () => {
+    const html = await readFile(new URL("../website/index.html", import.meta.url), "utf8");
+    const list = html.split('id="commands"')[1]?.split("</ul>")[0] ?? "";
+    const documented = [...list.matchAll(/<code>clawpatch ([a-z-]+)<\/code>/gu)].map(
+      (match) => match[1],
+    );
+    expect(documented).toEqual(commands);
   });
 
   it.each(commands)("renders registered help for %s", (command) => {

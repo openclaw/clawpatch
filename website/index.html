@@ -1072,20 +1072,15 @@
               <code>npm install -g clawpatch</code>
             </div>
           </div>
-          <p class="muted">Node.js 22+ • Git 2.x • local Codex CLI</p>
+          <p class="muted">Node.js 22+ • Git 2.x • installed coding agent</p>
         </header>
 
         <div class="doc">
           <h2 id="overview">Overview</h2>
           <p>
-            Clawpatch is an automated code review tool that goes beyond traditional linters. It maps
-            a repo into semantic work units, asks a provider to review bounded context, and persists
-            findings for audit and follow-up.
-          </p>
-          <p>
-            Unlike file-only scanners, clawpatch reviews feature records with entrypoints, owned
-            files, nearby tests, and trust boundaries. Every finding includes severity, confidence,
-            evidence, and a recommendation.
+            Clawpatch groups entrypoints, source files and tests by feature. A coding agent reviews
+            each group and returns findings with evidence, severity and a suggested fix. You can
+            resume a review from the records in <code>.clawpatch/</code>.
           </p>
         </div>
 
@@ -1112,8 +1107,8 @@
             <div class="feature-icon">🛡️</div>
             <h3>Safety First</h3>
             <p>
-              Clean worktree checks, no implicit commits, audit trail. Your code stays under your
-              control.
+              By default, fixes require a clean worktree. You can inspect the diff before deciding
+              whether to commit.
             </p>
           </div>
 
@@ -1139,7 +1134,8 @@
             <div class="feature-icon">🤖</div>
             <h3>Codex Provider</h3>
             <p>
-              Uses the local Codex CLI today, with strict JSON schemas around every provider result.
+              Clawpatch uses the local Codex CLI by default. You can select another installed agent
+              with <code>--provider</code>.
             </p>
           </div>
         </div>
@@ -1175,27 +1171,52 @@
 <span class="hl-c"># From source</span>
 <span class="hl-cmd">git</span> clone https://github.com/openclaw/clawpatch.git
 <span class="hl-cmd">cd</span> clawpatch
-<span class="hl-cmd">pnpm</span> install
+<span class="hl-cmd">pnpm</span> install <span class="hl-f">--frozen-lockfile</span>
 <span class="hl-cmd">pnpm</span> run build
-<span class="hl-cmd">pnpm</span> link <span class="hl-f">--global</span></code></pre>
+<span class="hl-cmd">pnpm</span> add <span class="hl-f">-g</span> .
+<span class="hl-cmd">clawpatch</span> <span class="hl-f">--version</span></code></pre>
+          <p>
+            To skip the global install after building, run the CLI from the checkout with
+            <code>node dist/cli.js --root ../my-project status</code>. Replace the path with an
+            initialized project and use the same prefix for other commands.
+          </p>
 
           <h2 id="providers">AI Providers</h2>
-          <p>The default provider shells out to the local Codex CLI:</p>
-          <pre><code><span class="hl-c"># Test connection</span>
+          <p>
+            Check the default Codex installation and the configured provider. See the
+            <a href="https://github.com/openclaw/clawpatch/blob/main/docs/providers.md"
+              >provider guide</a
+            >
+            for permissions and setup.
+          </p>
+          <pre><code><span class="hl-c"># Check the installation</span>
 <span class="hl-cmd">codex</span> <span class="hl-f">--version</span>
 <span class="hl-cmd">clawpatch</span> doctor</code></pre>
 
-          <h2>Commands</h2>
+          <h2 id="commands">Commands</h2>
           <ul>
-            <li><code>clawpatch init</code> — Initialize project, detect config</li>
-            <li><code>clawpatch map</code> — Build semantic feature map</li>
-            <li><code>clawpatch status</code> — Show project/review state</li>
-            <li><code>clawpatch review</code> — Review features, find issues</li>
-            <li><code>clawpatch report</code> — Generate findings report</li>
-            <li><code>clawpatch fix</code> — Apply repairs for findings</li>
-            <li><code>clawpatch revalidate</code> — Verify fixes or findings</li>
-            <li><code>clawpatch doctor</code> — Check environment setup</li>
+            <li><code>clawpatch init</code> — Detect the project and write configuration</li>
+            <li><code>clawpatch map</code> — Build the feature map</li>
+            <li><code>clawpatch status</code> — Show progress and active locks</li>
+            <li><code>clawpatch review</code> — Review selected features</li>
+            <li><code>clawpatch ci</code> — Initialize, map, review and report</li>
+            <li><code>clawpatch report</code> — Filter and format findings</li>
+            <li><code>clawpatch show</code> — Inspect one finding and its evidence</li>
+            <li><code>clawpatch next</code> — Select the next finding to address</li>
+            <li><code>clawpatch triage</code> — Record a decision on a finding</li>
+            <li><code>clawpatch fix</code> — Apply and validate one fix</li>
+            <li>
+              <code>clawpatch open-pr</code> — Commit a recorded patch, push a branch and open a
+              pull request
+            </li>
+            <li><code>clawpatch revalidate</code> — Recheck findings against the current code</li>
+            <li><code>clawpatch doctor</code> — Check the provider and environment</li>
+            <li><code>clawpatch clean-locks</code> — Clear feature locks</li>
           </ul>
+          <p>
+            Use <code>clawpatch open-pr --help</code> or the corresponding command’s help to see
+            required flags.
+          </p>
 
           <h2 id="initialization">Initialization</h2>
           <p>
@@ -1236,8 +1257,7 @@
             <li><strong>Tests</strong> — Test suites linked to their subjects</li>
           </ul>
           <p>
-            Each feature includes entrypoints, owned files, context files, and associated
-            tests—giving AI reviewers the right context to understand your code.
+            Each feature includes entrypoints, owned files, context files, and associated tests.
           </p>
 
           <h2 id="code-review">Code Review</h2>
@@ -1246,8 +1266,8 @@
           <p>Reviews produce findings with:</p>
           <ul>
             <li>
-              <strong>Category</strong> — bug, security, performance, docs-gap, test-gap,
-              maintainability
+              <strong>Category</strong> — bug, security, performance, concurrency, api-contract,
+              data-loss, docs-gap, test-gap, build-release, maintainability
             </li>
             <li><strong>Severity</strong> — critical, high, medium, low</li>
             <li><strong>Confidence</strong> — How certain the analysis is (high, medium, low)</li>
@@ -1274,18 +1294,19 @@
           <h2 id="patching">Patching</h2>
           <p>The <code>fix</code> command runs the explicit repair loop for one finding:</p>
           <pre><code><span class="hl-cmd">clawpatch</span> fix <span class="hl-f">--finding</span> abc123</code></pre>
-          <p>Each patch goes through validation:</p>
-          <ul>
-            <li><strong>Format check</strong> — Prettier/dprint/etc if configured</li>
-            <li>
-              <strong>Type check</strong> — TypeScript <code>tsc --noEmit</code> if applicable
-            </li>
-            <li><strong>Lint check</strong> — ESLint/oxlint if configured</li>
-            <li><strong>Test check</strong> — Runs the configured test command</li>
-          </ul>
           <p>
-            Validation results are recorded in a patch attempt. You review any worktree changes
-            manually.
+            Clawpatch runs the configured formatter, feature tests, type check, lint and project
+            tests in that order. Duplicate commands run once. Inspect the recorded results and
+            <code>git diff</code> before publishing.
+          </p>
+          <p>
+            To preview a pull request, replace <code>pat_example</code> with the patch attempt ID
+            returned by <code>fix</code>.
+          </p>
+          <pre><code><span class="hl-cmd">clawpatch</span> open-pr <span class="hl-f">--patch</span> pat_example <span class="hl-f">--draft --dry-run</span></code></pre>
+          <p>
+            Remove <code>--dry-run</code> to commit the recorded patch files, push the branch and
+            open a draft pull request with the GitHub CLI.
           </p>
 
           <h2 id="validation">Validation</h2>
@@ -1298,7 +1319,10 @@
           </ul>
 
           <h2 id="config">Settings</h2>
-          <p><code>clawpatch init</code> writes a complete <code>.clawpatch/config.json</code>:</p>
+          <p>
+            <code>clawpatch init</code> writes <code>.clawpatch/config.json</code>. This example
+            shows common settings.
+          </p>
           <pre><code>{
   <span class="hl-s">"schemaVersion"</span>: <span class="hl-n">1</span>,
   <span class="hl-s">"stateDir"</span>: <span class="hl-s">".clawpatch"</span>,
@@ -1343,50 +1367,40 @@
           </p>
 
           <h2 id="safety">Safety Features</h2>
-          <p>Clawpatch is designed with strict safety guarantees:</p>
           <ul>
             <li>
-              <strong>No implicit changes</strong> — Never modifies code without explicit
-              <code>fix</code> command
+              <strong>Review</strong> — Clawpatch requests read-only access. The selected provider
+              determines how it enforces that request.
             </li>
             <li>
-              <strong>No implicit commits</strong> — Does not commit, push, open PRs, or land
-              changes today
+              <strong>Fix</strong> — Choose one finding with <code>--finding</code>. A dirty source
+              worktree blocks fixes by default.
             </li>
             <li>
-              <strong>Clean worktree by default</strong> — Blocks fixes on dirty worktree
-              (configurable)
+              <strong>Publish</strong> — Only <code>open-pr</code> commits and pushes a patch. Use
+              <code>--dry-run</code> to preview it. Clawpatch never merges the pull request.
             </li>
             <li>
-              <strong>No destructive git ops</strong> — Never runs <code>reset --hard</code>,
-              <code>clean</code>, etc.
+              <strong>Audit trail</strong> — The default state directory, <code>.clawpatch/</code>,
+              holds review runs, findings and patch attempts.
             </li>
             <li>
-              <strong>Audit trail</strong> — Review runs, findings, and patch attempts are persisted
-              in <code>.clawpatch/</code>
-            </li>
-            <li>
-              <strong>Schema validation</strong> — All provider responses validated before use
-            </li>
-            <li>
-              <strong>Feature locks</strong> — Claimed feature records are unlocked after each run
+              <strong>Recovery</strong> — Check <code>clawpatch status</code> after an interruption.
+              Run <code>clawpatch clean-locks --stale-only</code> to clear locks left by dead local
+              processes.
             </li>
           </ul>
           <p>
-            All fixes are applied to your working directory for manual review. You maintain full
-            control over what gets committed.
+            See the
+            <a href="https://github.com/openclaw/clawpatch/blob/main/docs/safety.md"
+              >safety guide</a
+            >
+            for provider isolation and the
+            <a href="https://github.com/openclaw/clawpatch/blob/main/docs/patching.md"
+              >patching guide</a
+            >
+            for validation and publication.
           </p>
-
-          <h2>Next Steps</h2>
-          <p>Explore the full documentation to learn about:</p>
-          <ul>
-            <li><strong>CI/CD Integration</strong> — Run review and reporting in GitHub Actions</li>
-            <li><strong>Custom Mappers</strong> — Support additional frameworks and languages</li>
-            <li><strong>Finding Templates</strong> — Create custom review rules</li>
-            <li><strong>Coding harnesses</strong> — Integrate agent CLIs and ACP adapters</li>
-          </ul>
-
-          <p class="muted">Made with care by the OpenClaw team. Released under MIT license.</p>
         </div>
       </main>
     </div>
