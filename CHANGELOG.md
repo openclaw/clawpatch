@@ -1,20 +1,26 @@
 # Changelog
 
-## 0.8.6 - Unreleased
+## 0.8.7 - Unreleased
 
-- Ignore stray `null` lines in ACPX responses so a valid review can still be read.
+## 0.8.6 - 2026-12-21
+
+**Highlights:** `--since` now handles Git reflog entries and refs with `+`. Workspace validation picks the right packages, and the test and CI tools include security fixes for Vite and Node.js.
 
 - Accept Git refs containing `+` or reflog syntax such as `HEAD@{1}` for `--since`. Thanks @BalderSKY! #284
 
 - Respect brace alternatives in Node and React workspace paths and exclusions. Select Turbo filters from the declared package manager’s workspace. Thanks @BalderSKY! #285
 
+- Ignore stray `null` lines in ACPX responses so a valid review can still be read.
+
 - Reduce the CLI download by omitting source maps that refer to unpublished TypeScript files. The package still includes JavaScript and type declarations.
 
-- Wait seven days before proposing routine GitHub Actions updates. Application dependency resolution keeps its two-day minimum.
+- Use patched versions of Vite for tests and Node.js 26 for CI. #283 #282
+
+- Refresh js-tokens, TypeScript, Vite, pnpm and the validation tools while retaining the Node 22 runtime floor.
 
 - Refresh Oxfmt to 0.82.0, Oxlint to 1.97.0, and setup-node to 7.2.0 within the 48-hour policy, retaining Node 22 compatibility. Thanks @dependabot! #271 #272
 
-- Refresh js-tokens, TypeScript, Vite, pnpm and the validation tools while retaining the Node 22 runtime floor.
+- Wait seven days before proposing routine GitHub Actions updates. Application dependency resolution keeps its two-day minimum.
 
 ## 0.8.5 - 2026-12-05
 
