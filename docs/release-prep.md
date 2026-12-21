@@ -44,7 +44,7 @@ To validate the release pipeline against the current default branch without
 publishing, dispatch the Release workflow with the current package version:
 
 ```bash
-gh workflow run release.yml --repo openclaw/clawpatch --ref main -f tag_name=v0.8.2 -F dry_run=true
+gh workflow run release.yml --repo openclaw/clawpatch --ref main -f tag_name="v$(node -p 'require("./package.json").version')" -F dry_run=true
 ```
 
 Manual dispatch defaults to `dry_run: true`. It checks out the selected workflow

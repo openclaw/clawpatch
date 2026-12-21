@@ -581,7 +581,7 @@ describe("mapFeatures", () => {
   });
 
   it("maps workspace packages and splits large Node source groups", async () => {
-    const root = await fixtureRoot("clawpatch-node-workspace-map-");
+    const root = join(await fixtureRoot("clawpatch-node-workspace-map-"), "project");
     await writeFixture(
       root,
       "package.json",

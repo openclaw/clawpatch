@@ -7,3 +7,4 @@ coverage/
 .clawpatch/patches/
 .clawpatch/reports/
 .clawpatch/locks/
+/.crabbox/

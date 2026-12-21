@@ -1,6 +1,6 @@
 import childProcess, { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, readFile, writeFile } from "node:fs/promises";
+import { fixtureRoot } from "./test-helpers.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand, runCommandArgs, taskkillTimeoutMs, taskkillTree } from "./exec.js";
@@ -8,7 +8,7 @@ import { shellQuotePath } from "./shell.js";
 
 describe("runCommand", () => {
   it("runs a shell command and passes stdin", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-shell-"));
+    const dir = await fixtureRoot("clawpatch-exec-shell-");
     const script = join(dir, "stdin.mjs");
     await writeFile(
       script,
@@ -27,7 +27,7 @@ describe("runCommand", () => {
   });
 
   it("trims large output by default and can preserve raw output", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-shell-"));
+    const dir = await fixtureRoot("clawpatch-exec-shell-");
     const script = join(dir, "large-output.mjs");
     await writeFile(script, "process.stdout.write('x'.repeat(9000));", "utf8");
     const command = `${shellQuotePath(process.execPath)} ${shellQuotePath(script)}`;
@@ -40,7 +40,7 @@ describe("runCommand", () => {
   });
 
   it("applies timeout and streaming output bounds to shell commands", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-shell-limit-"));
+    const dir = await fixtureRoot("clawpatch-exec-shell-limit-");
     const noisy = join(dir, "noisy.mjs");
     const hanging = join(dir, "hanging.mjs");
     await writeFile(noisy, "process.stdout.write('x'.repeat(1000000));", "utf8");
@@ -68,7 +68,7 @@ describe("runCommand", () => {
 
 describe("runCommandArgs", () => {
   it("passes paths with spaces and quotes without shell quoting", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-"));
+    const dir = await fixtureRoot("clawpatch-exec-");
     const script = join(dir, "print-args.mjs");
     await writeFile(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)));", "utf8");
 
@@ -86,7 +86,7 @@ describe("runCommandArgs", () => {
   });
 
   it("returns a command result when the executable is missing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-"));
+    const dir = await fixtureRoot("clawpatch-exec-");
     const result = await runCommandArgs("clawpatch-missing-executable-for-test", [], dir);
 
     expect(result.exitCode).not.toBe(0);
@@ -94,7 +94,7 @@ describe("runCommandArgs", () => {
   });
 
   it("does not surface EPIPE when a child exits before reading stdin", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-stdin-"));
+    const dir = await fixtureRoot("clawpatch-exec-stdin-");
     const input = "x".repeat(1_000_000);
     const result = await runCommandArgs(process.execPath, ["-e", "process.exit(0)"], dir, input);
 
@@ -102,7 +102,7 @@ describe("runCommandArgs", () => {
   });
 
   it("terminates commands that exceed a timeout", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-timeout-"));
+    const dir = await fixtureRoot("clawpatch-exec-timeout-");
     const script = join(dir, "hang.mjs");
     await writeFile(script, "setInterval(() => {}, 1000);\n", "utf8");
 
@@ -115,7 +115,7 @@ describe("runCommandArgs", () => {
   });
 
   it("shares and removes process abort handlers across concurrent commands", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-timeout-"));
+    const dir = await fixtureRoot("clawpatch-exec-timeout-");
     const script = join(dir, "hang.mjs");
     await writeFile(script, "setInterval(() => {}, 1000);\n", "utf8");
     const baseline = new Map(
@@ -140,7 +140,7 @@ describe("runCommandArgs", () => {
   });
 
   it("returns after timeout even when descendants inherit stdio", { timeout: 10_000 }, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-timeout-"));
+    const dir = await fixtureRoot("clawpatch-exec-timeout-");
     const childScript = join(dir, "child.mjs");
     const parentScript = join(dir, "parent.mjs");
     await writeFile(childScript, "setInterval(() => {}, 1000);\n", "utf8");
@@ -169,7 +169,7 @@ describe("runCommandArgs", () => {
   it.runIf(process.platform !== "win32")(
     "force-kills timed-out descendants that ignore SIGTERM",
     async () => {
-      const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-timeout-"));
+      const dir = await fixtureRoot("clawpatch-exec-timeout-");
       const marker = join(dir, "still-alive");
       const ready = join(dir, "ready");
       const childScript = join(dir, "child.mjs");
@@ -210,7 +210,7 @@ describe("runCommandArgs", () => {
   );
 
   it.runIf(process.platform === "win32")("runs cmd shims with escaped arguments", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clawpatch-exec-"));
+    const dir = await fixtureRoot("clawpatch-exec-");
     const script = join(dir, "print-args.mjs");
     const shim = join(dir, "codex.cmd");
     await writeFile(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)));", "utf8");
@@ -255,7 +255,7 @@ describe("taskkillTree", () => {
   );
 
   it("bounds a verified hanging cleanup process", async () => {
-    const root = await mkdtemp(join(tmpdir(), "clawpatch-taskkill-"));
+    const root = await fixtureRoot("clawpatch-taskkill-");
     const marker = join(root, "killer.json");
     const children = interceptTaskkill(marker);
     try {
@@ -267,14 +267,13 @@ describe("taskkillTree", () => {
         .toBe(true);
     } finally {
       for (const child of children) child.kill("SIGKILL");
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it.runIf(process.platform === "win32")(
     "returns a timeout and kills the original child when taskkill hangs",
     async () => {
-      const root = await mkdtemp(join(tmpdir(), "clawpatch-taskkill-caller-"));
+      const root = await fixtureRoot("clawpatch-taskkill-caller-");
       const marker = join(root, "killer.json");
       const children = interceptTaskkill(marker);
       vi.stubEnv("CLAWPATCH_TASKKILL_TIMEOUT_MS", String(cleanupTimeoutMs));
@@ -306,7 +305,6 @@ describe("taskkillTree", () => {
           } catch {}
         }
         for (const child of children) child.kill("SIGKILL");
-        await rm(root, { recursive: true, force: true });
       }
     },
   );
