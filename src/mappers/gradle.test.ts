@@ -3,6 +3,85 @@ import { detectProject } from "../detect.js";
 import { mapFeatures } from "../mapper.js";
 import { fixtureRoot, writeFixture } from "../test-helpers.js";
 
+async function expectAndroidViewModel(root: string): Promise<void> {
+  await writeFixture(
+    root,
+    "src/main/kotlin/com/example/ui/MainViewModel.kt",
+    [
+      "package com.example.ui",
+      "",
+      "import androidx.lifecycle.ViewModel",
+      "",
+      "class MainViewModel : ViewModel()",
+      "",
+    ].join("\n"),
+  );
+
+  const project = await detectProject(root);
+  const result = await mapFeatures(root, project, []);
+  const viewModel = result.features.find((feature) =>
+    feature.title.startsWith("Kotlin Android role view model "),
+  );
+
+  expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+  expect(
+    result.features.some(
+      (feature) =>
+        feature.source === "kotlin-server-role-framework-component" &&
+        feature.ownedFiles.some(
+          (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
+        ),
+    ),
+  ).toBe(false);
+}
+
+const controllerSource = [
+  "package com.example.api",
+  "",
+  "import org.springframework.web.bind.annotation.RestController",
+  "",
+  "@RestController",
+  "class OrderController",
+  "",
+].join("\n");
+
+async function expectServerController(root: string): Promise<void> {
+  await writeFixture(root, "src/main/kotlin/com/example/api/OrderController.kt", controllerSource);
+
+  const project = await detectProject(root);
+  const result = await mapFeatures(root, project, []);
+  const web = result.features.find((feature) =>
+    feature.title.startsWith("Kotlin server role web entrypoint "),
+  );
+
+  expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
+  expect(result.features.some((feature) => feature.source.startsWith("kotlin-android-role-"))).toBe(
+    false,
+  );
+}
+
+async function expectNestedServerController(root: string): Promise<void> {
+  await writeFixture(
+    root,
+    "server/src/main/kotlin/com/example/api/OrderController.kt",
+    controllerSource,
+  );
+
+  const project = await detectProject(root);
+  const result = await mapFeatures(root, project, []);
+  const module = result.features.find((feature) => feature.title === "Gradle module server");
+  const web = result.features.find(
+    (feature) =>
+      feature.source === "kotlin-server-role-web-entrypoint" &&
+      feature.ownedFiles.some(
+        (file) => file.path === "server/src/main/kotlin/com/example/api/OrderController.kt",
+      ),
+  );
+
+  expect(module?.tags).not.toContain("android");
+  expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
+}
+
 describe("mapFeatures", () => {
   it("detects Android Kotlin roles from Gradle plugins without a manifest", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-plugin-role-");
@@ -61,35 +140,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from multiline Gradle plugin declarations", async () => {
@@ -100,35 +151,7 @@ describe("mapFeatures", () => {
       "build.gradle.kts",
       ["plugins {", "  id(", '    "com.android.library"', "  )", "}", ""].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("does not treat child android extension blocks as root Android modules", async () => {
@@ -147,30 +170,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("keeps applied Android plugin declarations before unrelated alias apply false entries", async () => {
@@ -187,26 +187,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps Groovy Android plugin declarations before unrelated apply false entries", async () => {
@@ -223,26 +204,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps Kotlin DSL Android plugin declarations before unrelated shorthand apply false entries", async () => {
@@ -259,26 +221,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps Kotlin DSL Android plugin declarations before unrelated backtick apply false entries", async () => {
@@ -295,26 +238,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps Kotlin DSL Android plugin declarations before bare accessor apply false entries", async () => {
@@ -331,26 +255,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps Android plugin declarations before same-line unrelated apply false entries", async () => {
@@ -361,26 +266,7 @@ describe("mapFeatures", () => {
       "build.gradle.kts",
       'plugins { id("com.android.application"); id("org.jetbrains.kotlin.jvm") apply false }\n',
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("keeps final Android plugin declarations before later unrelated apply false text", async () => {
@@ -400,26 +286,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from version-catalog plugin aliases without a manifest", async () => {
@@ -430,52 +297,14 @@ describe("mapFeatures", () => {
       "build.gradle.kts",
       "plugins { alias(libs.plugins.android.library) }\n",
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from bare plugin aliases without a catalog", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-bare-plugin-alias-");
     await writeFixture(root, "settings.gradle.kts", "pluginManagement {}\n");
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.android) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from later wildcard imports", async () => {
@@ -514,35 +343,7 @@ describe("mapFeatures", () => {
       ["[plugins]", 'agp = { id = "com.android.library", version = "8.0.0" }', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("does not read parent version-catalog aliases from nested Gradle roots", async () => {
@@ -559,33 +360,7 @@ describe("mapFeatures", () => {
       ["[plugins]", 'agp = { id = "org.jetbrains.kotlin.jvm", version = "1.9" }', ""].join("\n"),
     );
     await writeFixture(root, "server/build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "server/src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const module = result.features.find((feature) => feature.title === "Gradle module server");
-    const web = result.features.find(
-      (feature) =>
-        feature.source === "kotlin-server-role-web-entrypoint" &&
-        feature.ownedFiles.some(
-          (file) => file.path === "server/src/main/kotlin/com/example/api/OrderController.kt",
-        ),
-    );
-
-    expect(module?.tags).not.toContain("android");
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
+    await expectNestedServerController(root);
   });
 
   it("does not read subproject-local version catalogs from Gradle root subprojects", async () => {
@@ -602,33 +377,7 @@ describe("mapFeatures", () => {
       ["[plugins]", 'agp = { id = "com.android.library", version = "8.0.0" }', ""].join("\n"),
     );
     await writeFixture(root, "server/build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "server/src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const module = result.features.find((feature) => feature.title === "Gradle module server");
-    const web = result.features.find(
-      (feature) =>
-        feature.source === "kotlin-server-role-web-entrypoint" &&
-        feature.ownedFiles.some(
-          (file) => file.path === "server/src/main/kotlin/com/example/api/OrderController.kt",
-        ),
-    );
-
-    expect(module?.tags).not.toContain("android");
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
+    await expectNestedServerController(root);
   });
 
   it("detects Android Kotlin roles from quoted version-catalog plugin aliases", async () => {
@@ -640,35 +389,7 @@ describe("mapFeatures", () => {
       ["[plugins]", '"agp.lib" = { id = "com.android.library", version = "8.0.0" }', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp.lib) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("does not treat version-catalog Android plugin aliases inside Gradle strings as Android modules", async () => {
@@ -690,30 +411,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("detects Android Kotlin roles from dotted-key version-catalog plugin aliases", async () => {
@@ -725,35 +423,7 @@ describe("mapFeatures", () => {
       ["[plugins]", 'agp.id = "com.android.library"', 'agp.version = "8.0.0"', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from top-level dotted version-catalog plugin aliases", async () => {
@@ -765,35 +435,7 @@ describe("mapFeatures", () => {
       ['plugins.agp = { id = "com.android.library", version = "8.0.0" }', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from plugin-specific version-catalog tables", async () => {
@@ -805,35 +447,7 @@ describe("mapFeatures", () => {
       ["[plugins.agp]", 'id = "com.android.library"', 'version = "8.0.0"', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from quoted plugin-specific version-catalog tables", async () => {
@@ -845,35 +459,7 @@ describe("mapFeatures", () => {
       ['[plugins."agp"]', 'id = "com.android.library"', 'version = "8.0.0"', ""].join("\n"),
     );
     await writeFixture(root, "build.gradle.kts", "plugins { alias(libs.plugins.agp) }\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from nested version-catalog plugin tables", async () => {
@@ -891,140 +477,28 @@ describe("mapFeatures", () => {
       "build.gradle.kts",
       "plugins { alias(libs.plugins.android.gradle) }\n",
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from applied Gradle plugin syntax without a manifest", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-apply-plugin-role-");
     await writeFixture(root, "settings.gradle", "pluginManagement {}\n");
     await writeFixture(root, "build.gradle", "apply plugin: 'com.android.library'\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from Groovy apply plugin syntax with spaced colons", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-apply-spaced-colon-");
     await writeFixture(root, "settings.gradle", "pluginManagement {}\n");
     await writeFixture(root, "build.gradle", "apply plugin : 'com.android.library'\n");
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects Android Kotlin roles from Groovy apply plugin map syntax", async () => {
     const root = await fixtureRoot("clawpatch-kotlin-android-apply-map-role-");
     await writeFixture(root, "settings.gradle", "pluginManagement {}\n");
     await writeFixture(root, "build.gradle", 'apply(plugin: "com.android.library")\n');
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
-    expect(
-      result.features.some(
-        (feature) =>
-          feature.source === "kotlin-server-role-framework-component" &&
-          feature.ownedFiles.some(
-            (file) => file.path === "src/main/kotlin/com/example/ui/MainViewModel.kt",
-          ),
-      ),
-    ).toBe(false);
+    await expectAndroidViewModel(root);
   });
 
   it("detects root Android apply plugin after Gradle URL strings", async () => {
@@ -1043,26 +517,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects root Android apply plugin after Gradle child-scope string braces", async () => {
@@ -1080,26 +535,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects root Android roles from allprojects apply plugin blocks", async () => {
@@ -1116,26 +552,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("detects root Android roles from allprojects android blocks", async () => {
@@ -1154,26 +571,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/ui/MainViewModel.kt",
-      [
-        "package com.example.ui",
-        "",
-        "import androidx.lifecycle.ViewModel",
-        "",
-        "class MainViewModel : ViewModel()",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const viewModel = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin Android role view model "),
-    );
-
-    expect(viewModel?.source).toBe("kotlin-android-role-view-model");
+    await expectAndroidViewModel(root);
   });
 
   it("does not treat subproject Android apply blocks as root Android modules", async () => {
@@ -1190,30 +588,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat project Android apply blocks as root Android modules", async () => {
@@ -1230,30 +605,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat apply-false Android plugin declarations as Android modules", async () => {
@@ -1270,30 +622,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat Android apply syntax inside Gradle raw strings as Android modules", async () => {
@@ -1310,30 +639,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat Android extension blocks inside Gradle raw strings as Android modules", async () => {
@@ -1350,30 +656,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat apply-false Android plugin declarations with GString versions as Android modules", async () => {
@@ -1390,30 +673,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat apply-false version-catalog Android plugin aliases as Android modules", async () => {
@@ -1430,30 +690,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat Kotlin DSL apply(false) Android plugin declarations as Android modules", async () => {
@@ -1470,30 +707,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat multiline Kotlin DSL apply(false) Android plugin declarations as Android modules", async () => {
@@ -1512,30 +726,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat split Kotlin DSL apply(false) Android plugin declarations as Android modules", async () => {
@@ -1556,30 +747,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat commented Android plugin declarations as Android modules", async () => {
@@ -1596,30 +764,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("does not treat nested-commented Kotlin DSL Android plugin declarations as Android modules", async () => {
@@ -1639,30 +784,7 @@ describe("mapFeatures", () => {
         "",
       ].join("\n"),
     );
-    await writeFixture(
-      root,
-      "src/main/kotlin/com/example/api/OrderController.kt",
-      [
-        "package com.example.api",
-        "",
-        "import org.springframework.web.bind.annotation.RestController",
-        "",
-        "@RestController",
-        "class OrderController",
-        "",
-      ].join("\n"),
-    );
-
-    const project = await detectProject(root);
-    const result = await mapFeatures(root, project, []);
-    const web = result.features.find((feature) =>
-      feature.title.startsWith("Kotlin server role web entrypoint "),
-    );
-
-    expect(web?.source).toBe("kotlin-server-role-web-entrypoint");
-    expect(
-      result.features.some((feature) => feature.source.startsWith("kotlin-android-role-")),
-    ).toBe(false);
+    await expectServerController(root);
   });
 
   it("normalizes root Gradle source groups", async () => {
