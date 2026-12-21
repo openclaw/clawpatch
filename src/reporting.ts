@@ -1,14 +1,6 @@
 import { FeatureRecord, FindingRecord, PatchAttempt } from "./types.js";
 import { evidenceLabel, featureLabel } from "./finding-presentation.js";
 
-export {
-  evidenceLabel,
-  featureLabel,
-  findingSummaries,
-  findingSummary,
-  type FindingSummary,
-} from "./finding-presentation.js";
-
 export function renderReport(
   findings: FindingRecord[],
   features: FeatureRecord[] = [],
@@ -59,34 +51,21 @@ export function renderReport(
     }
     lines.push("");
     lines.push(finding.reasoning);
-    if (finding.recommendation.length > 0) {
-      lines.push("");
-      lines.push("recommendation:");
-      lines.push(finding.recommendation);
-    }
-    if (finding.whyTestsDoNotAlreadyCoverThis.length > 0) {
-      lines.push("");
-      lines.push("test analysis:");
-      lines.push(finding.whyTestsDoNotAlreadyCoverThis);
-    }
-    if (finding.suggestedRegressionTest !== null && finding.suggestedRegressionTest.length > 0) {
-      lines.push("");
-      lines.push("suggested regression test:");
-      lines.push(finding.suggestedRegressionTest);
-    }
-    if (finding.minimumFixScope.length > 0) {
-      lines.push("");
-      lines.push("minimum fix scope:");
-      lines.push(finding.minimumFixScope);
-    }
-    if (finding.reproduction !== null && finding.reproduction.length > 0) {
-      lines.push("");
-      lines.push("repro:");
-      lines.push(finding.reproduction);
-    }
+    if (finding.recommendation) lines.push("", "recommendation:", finding.recommendation);
+    appendTestDetails(lines, finding);
+    if (finding.reproduction) lines.push("", "repro:", finding.reproduction);
     lines.push("");
   }
   return `${lines.join("\n")}\n`;
+}
+
+function appendTestDetails(lines: string[], finding: FindingRecord): void {
+  const { whyTestsDoNotAlreadyCoverThis, suggestedRegressionTest, minimumFixScope } = finding;
+  if (whyTestsDoNotAlreadyCoverThis)
+    lines.push("", "test analysis:", whyTestsDoNotAlreadyCoverThis);
+  if (suggestedRegressionTest)
+    lines.push("", "suggested regression test:", suggestedRegressionTest);
+  if (minimumFixScope) lines.push("", "minimum fix scope:", minimumFixScope);
 }
 
 type FindingCluster = {
@@ -157,21 +136,7 @@ export function renderFindingDetail(
   lines.push("");
   lines.push("recommendation:");
   lines.push(finding.recommendation);
-  if (finding.whyTestsDoNotAlreadyCoverThis.length > 0) {
-    lines.push("");
-    lines.push("test analysis:");
-    lines.push(finding.whyTestsDoNotAlreadyCoverThis);
-  }
-  if (finding.suggestedRegressionTest !== null && finding.suggestedRegressionTest.length > 0) {
-    lines.push("");
-    lines.push("suggested regression test:");
-    lines.push(finding.suggestedRegressionTest);
-  }
-  if (finding.minimumFixScope.length > 0) {
-    lines.push("");
-    lines.push("minimum fix scope:");
-    lines.push(finding.minimumFixScope);
-  }
+  appendTestDetails(lines, finding);
   if (feature !== null) {
     lines.push("");
     lines.push("owned files:");
@@ -241,10 +206,7 @@ function compareFindings(a: FindingRecord, b: FindingRecord): number {
 function evidenceArea(finding: FindingRecord): string {
   const path = finding.evidence[0]?.path ?? finding.featureId;
   const parts = path.split("/").filter((part) => part.length > 0);
-  if (parts.length <= 1) {
-    return parts[0] ?? "unknown";
-  }
-  if (parts.length === 2) {
+  if (parts.length <= 2) {
     return parts[0] ?? "unknown";
   }
   return `${parts[0]}/${parts[1]}`;

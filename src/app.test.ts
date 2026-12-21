@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appTesting, AppContext } from "./app.js";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fixtureRoot, testOptions } from "./test-helpers.js";
+import { appTesting, AppContext, initCommand, makeContext } from "./app.js";
 import { defaultConfig } from "./config.js";
 import { ClawpatchError } from "./errors.js";
 import type { PartitionedReviewOutput, Provider } from "./provider-types.js";
@@ -28,6 +31,17 @@ function emptyReview(): PartitionedReviewOutput {
     droppedFindings: [],
   };
 }
+
+it("preserves saved project settings when init is repeated without --force", async () => {
+  const root = await fixtureRoot("clawpatch-repeat-init-");
+  const context = await makeContext(testOptions(root));
+  await initCommand(context, {});
+  const path = join(root, ".clawpatch", "config.json");
+  const settings = JSON.stringify({ ...defaultConfig(), exclude: ["generated/**"] });
+  await writeFile(path, settings);
+  await expect(initCommand(context, {})).rejects.toMatchObject({ code: "already-initialized" });
+  expect(await readFile(path, "utf8")).toBe(settings);
+});
 
 it("forwards the registry-verifier opt-out into CI review flags", () => {
   expect(reviewFlagSubset({ noRegistryVerify: true })).toEqual({ noRegistryVerify: true });

@@ -59,6 +59,6 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
+export function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error && error.code === code;
 }

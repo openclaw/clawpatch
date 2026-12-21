@@ -3,7 +3,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadProjectState, type AppContext } from "./app-context.js";
 import { changedFiles } from "./command-selection.js";
-import { applyProviderFlags, newRun, providerOptions, stringFlag } from "./command-support.js";
+import {
+  applyProviderFlags,
+  hasFileFilter,
+  newRun,
+  providerOptions,
+  stringFlag,
+} from "./command-support.js";
 import { ClawpatchError } from "./errors.js";
 import { findingFromOutput, mergeFinding } from "./findings.js";
 import { nowIso } from "./fs.js";
@@ -19,7 +25,6 @@ import {
   buildRegistryVerifierValidator,
   validateReviewOutputPartitioned,
   type FindingPostValidator,
-  type ValidatePartitionedOptions,
 } from "./review-validation.js";
 import {
   filterFeaturesByChangedFiles,
@@ -38,7 +43,7 @@ import {
   writeRun,
   type StatePaths,
 } from "./state.js";
-import type { FeatureRecord, FindingRecord, ReviewOutput, RunRecord } from "./types.js";
+import type { FeatureRecord, FindingRecord, ReviewOutput } from "./types.js";
 import { createRpmLimiter, defaultJobs, rpmFromFlag, type RpmLimiter } from "./rpm-limiter.js";
 
 export async function reviewCommand(
@@ -170,28 +175,20 @@ export async function reviewCommand(
       entry.code !== "validation-drop" &&
       entry.code !== "registry-verifier-drop",
   );
+  await writeRun(loaded.paths, {
+    ...run,
+    status: fatalErrors.length > 0 ? "failed" : "completed",
+    finishedAt: nowIso(),
+    findingIds,
+    errors: errors.map(({ message, code }) => ({ message, code })),
+  });
   if (fatalErrors.length > 0) {
-    await writeRun(loaded.paths, {
-      ...run,
-      status: "failed",
-      finishedAt: nowIso(),
-      findingIds,
-      errors: errors.map(({ message, code }) => ({ message, code })),
-    });
     emitProgress(context, "review", "failed", {
       run: currentRunId,
       errors: fatalErrors.length,
     });
     throw fatalErrors[0]?.error ?? new ClawpatchError("review failed", 1, "review-failed");
   }
-  const finished: RunRecord = {
-    ...run,
-    status: "completed",
-    finishedAt: nowIso(),
-    findingIds,
-    errors: errors.map(({ message, code }) => ({ message, code })),
-  };
-  await writeRun(loaded.paths, finished);
   emitProgress(context, "review", "done", {
     run: currentRunId,
     reviewed: features.length,
@@ -366,8 +363,6 @@ async function reviewFeature(
       total,
       limiter,
     });
-    // Layer 1 drops: per-finding schema violations from parseReviewOutput.
-    const droppedFindings: DroppedFinding[] = [...providerOutput.droppedFindings];
     const reviewOutput = {
       findings: reviewFindingsForMode(providerOutput.findings, mode).slice(
         0,
@@ -375,22 +370,13 @@ async function reviewFeature(
       ),
       inspected: providerOutput.inspected,
     };
-    // Layer 2 drops: per-finding evidence validation (line ranges, quotes,
-    // included files). Partition so a single bad finding doesn't lose the
-    // whole feature.
-    // Layer 3 drops (optional): registry verifier rejects findings whose
-    // "package X@Y is unpublished" claim is refuted by the npm registry.
-    const validatePartitionedOptions: ValidatePartitionedOptions = {};
-    if (registryPostValidator !== undefined) {
-      validatePartitionedOptions.postValidator = registryPostValidator;
-    }
     const validated = await validateReviewOutputPartitioned(
       loaded.root,
       reviewPrompt.manifest,
       reviewOutput,
-      validatePartitionedOptions,
+      registryPostValidator === undefined ? {} : { postValidator: registryPostValidator },
     );
-    droppedFindings.push(...validated.droppedFindings);
+    const droppedFindings = [...providerOutput.droppedFindings, ...validated.droppedFindings];
     const records = validated.findings.map((finding) =>
       findingFromOutput(finding, lockedFeature.featureId, currentRunId),
     );
@@ -486,13 +472,11 @@ async function runProviderReviewWithRetry(args: {
 }): Promise<ProviderReviewOutput> {
   const { provider, root, prompt, options, context, featureId, index, total, limiter } = args;
   const maxAttempts = 1 + reviewRetries();
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     try {
       await limiter?.acquire();
       return await provider.review(root, prompt, options);
     } catch (error: unknown) {
-      lastError = error;
       if (!isRetryableReviewError(error) || attempt === maxAttempts) {
         throw error;
       }
@@ -505,7 +489,6 @@ async function runProviderReviewWithRetry(args: {
       });
     }
   }
-  throw lastError ?? new ClawpatchError("review retry exhausted", 1, "review-retry-exhausted");
 }
 
 function reviewRetries(): number {
@@ -540,9 +523,8 @@ async function selectReviewFeatures(
   if (featureListPath !== undefined) {
     const featureIds = await loadFeatureIdList(featureListPath);
     const selected = selectFeaturesByIdList(features, featureIds);
-    const missing = featureIds
-      .filter((featureId, index) => featureIds.indexOf(featureId) === index)
-      .filter((featureId) => !selected.some((feature) => feature.featureId === featureId));
+    const found = new Set(selected.map((feature) => feature.featureId));
+    const missing = [...new Set(featureIds)].filter((id) => !found.has(id));
     if (missing.length > 0) {
       throw new ClawpatchError(
         `unknown feature ids in --feature-list: ${missing.join(", ")}`,
@@ -550,33 +532,14 @@ async function selectReviewFeatures(
         "invalid-usage",
       );
     }
-    if (selected.length === 0) {
-      throw new ClawpatchError(
-        "--feature-list did not include any feature ids",
-        2,
-        "invalid-usage",
-      );
-    }
     return stringFlag(flags, "limit") === undefined ? selected : limitFeatures(selected, flags);
   }
-  const candidates = selectReviewCandidates(features, flags, {
-    ignoreStatus: hasFileFilter(flags),
-  });
-  const sinceFiltered = await filterFeaturesByFilesSince(loaded.root, candidates, flags);
-  return limitFeatures(sinceFiltered, flags);
-}
-
-async function filterFeaturesByFilesSince(
-  root: string,
-  features: FeatureRecord[],
-  flags: Record<string, string | boolean>,
-): Promise<FeatureRecord[]> {
-  const since = stringFlag(flags, "since");
-  if (since === undefined && flags["includeDirty"] !== true) {
-    return features;
-  }
-  const changed = await changedFiles(root, flags);
-  return filterFeaturesByChangedFiles(features, changed, true);
+  const filterByFile = hasFileFilter(flags);
+  const candidates = selectReviewCandidates(features, flags, { ignoreStatus: filterByFile });
+  const selected = filterByFile
+    ? filterFeaturesByChangedFiles(candidates, await changedFiles(loaded.root, flags), true)
+    : candidates;
+  return limitFeatures(selected, flags);
 }
 
 export function reviewJobs(
@@ -592,10 +555,6 @@ export function reviewJobs(
     return Math.min(Math.floor(parsed), 32);
   }
   return defaultJobs(coreCount);
-}
-
-function hasFileFilter(flags: Record<string, string | boolean>): boolean {
-  return stringFlag(flags, "since") !== undefined || flags["includeDirty"] === true;
 }
 
 function reviewMode(flags: Record<string, string | boolean>): ReviewMode {
@@ -616,30 +575,20 @@ async function loadCustomReviewPrompt(
   if (path === "" || path === "-") {
     return readStdinToString();
   }
+  return readReviewInput(path, "--prompt-file");
+}
+
+async function readReviewInput(path: string, flag: string): Promise<string> {
   try {
     return await readFile(resolve(path), "utf8");
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new ClawpatchError(
-      `failed to read --prompt-file ${path}: ${message}`,
-      2,
-      "invalid-usage",
-    );
+    throw new ClawpatchError(`failed to read ${flag} ${path}: ${message}`, 2, "invalid-usage");
   }
 }
 
 async function loadFeatureIdList(path: string): Promise<string[]> {
-  let contents: string;
-  try {
-    contents = await readFile(resolve(path), "utf8");
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new ClawpatchError(
-      `failed to read --feature-list ${path}: ${message}`,
-      2,
-      "invalid-usage",
-    );
-  }
+  const contents = await readReviewInput(path, "--feature-list");
   const featureIds = contents
     .split(/\r?\n/gu)
     .map((line) => line.trim())

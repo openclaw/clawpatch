@@ -1,5 +1,5 @@
 import type { LoadedProjectState } from "./app-context.js";
-import { stringFlag, type CommandFlags } from "./command-support.js";
+import { hasFileFilter, stringFlag, type CommandFlags } from "./command-support.js";
 import { changedFilesSince, dirtyFiles } from "./git.js";
 import { readFeatures } from "./state.js";
 import { filterFindingsByChangedOwnedFiles } from "./selection.js";
@@ -26,7 +26,7 @@ export async function filterFindingsByFileFlags(
   findings: FindingRecord[],
   flags: CommandFlags,
 ): Promise<FindingRecord[]> {
-  if (stringFlag(flags, "since") === undefined && flags["includeDirty"] !== true) {
+  if (!hasFileFilter(flags)) {
     return findings;
   }
   const changed = await changedFiles(loaded.root, flags);

@@ -9,6 +9,10 @@ export function stringFlag(flags: CommandFlags, name: string): string | undefine
   return typeof value === "string" ? value : undefined;
 }
 
+export function hasFileFilter(flags: CommandFlags): boolean {
+  return stringFlag(flags, "since") !== undefined || flags["includeDirty"] === true;
+}
+
 export function applyProviderFlags(
   config: Awaited<ReturnType<typeof loadConfig>>,
   flags: CommandFlags,
