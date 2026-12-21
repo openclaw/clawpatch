@@ -5,8 +5,6 @@ description: "Safety rules and constraints in clawpatch"
 
 # Safety
 
-Current safety rules:
-
 - `review`, `status`, `report`, `doctor`, and `map --dry-run` do not edit source
   files.
 - `fix` requires explicit `--finding <id>`.
@@ -25,13 +23,7 @@ Current safety rules:
   clearing live local or remote locks.
 - the mapper skips symlinked directories and common generated directories.
 
-Not implemented today:
+## Publishing a patch
 
-- automatic commits
-- automatic PRs
-- automatic landing
-- rollback snapshots
-- global process locks
-
-Git safety remains the caller's responsibility after a fix. Inspect `git diff`
-and run project tests before committing.
+Review `git diff` and the [validation results](validation.md) before sharing a fix.
+Only the separate [`open-pr` command](patching.md#opening-a-pr) commits files, pushes a branch and opens a pull request. Preview those steps with `clawpatch open-pr --patch <patchAttemptId> --dry-run`. Clawpatch does not merge pull requests or roll back edits.

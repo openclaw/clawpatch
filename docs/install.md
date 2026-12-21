@@ -25,22 +25,19 @@ clawpatch --version
 
 ## From source
 
-Clone and build:
+Use Node 22.13+, 24.x or 26+ and the pnpm version pinned in `package.json` for development. Build and check the CLI from the checkout.
 
 ```bash
 git clone https://github.com/openclaw/clawpatch.git
 cd clawpatch
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
-pnpm link --global
-```
-
-Verify:
-
-```bash
+pnpm add -g .
 clawpatch --version
 clawpatch doctor
 ```
+
+To skip global installation, stop after `pnpm build`. From the checkout, replace `clawpatch` in the examples with `node dist/cli.js --root ../my-project`. For example, `node dist/cli.js --root ../my-project status` reads an initialized project.
 
 ## Provider setup
 

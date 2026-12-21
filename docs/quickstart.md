@@ -1,19 +1,13 @@
 ---
 title: Quickstart
-description: "Get started with clawpatch in five minutes"
+description: "Map a project, review findings and validate a fix"
 ---
 
 # Quickstart
 
-This guide walks through a complete review workflow from initialization to fixing findings.
-
 ## Prerequisites
 
-- [Install clawpatch](install.md)
-- Install Codex CLI (`brew install codex`) for the default provider, or install
-  the Grok Build CLI (`curl -fsSL https://x.ai/cli/install.sh | bash`) and pass
-  `--provider grok` when reviewing
-- Have a project with code to review
+[Install Clawpatch](install.md) and authenticate a [supported provider](providers.md). The examples use the default Codex CLI unless a command selects another provider.
 
 ## 1. Initialize
 
@@ -42,23 +36,7 @@ clawpatch status
 clawpatch map
 ```
 
-This discovers reviewable features:
-
-- npm package bins and root/workspace scripts
-- Next.js routes
-- Go packages and commands
-- Java/Kotlin Gradle and Maven modules
-- Python packages, console scripts, Flask/FastAPI/Django routes, and pytest suites
-- C#/.NET projects, ASP.NET endpoints, source groups, and test projects
-- JVM semantic role groups
-- Ruby packages, Rails apps, executables, and tests
-- Rust crates and binaries
-- C/C++ standalone binaries and CMake/autotools targets
-- SwiftPM targets and tests
-- Laravel controllers, requests, jobs, commands, services, models, migrations, and tests
-- Config files
-
-Preview mapping without writing:
+The [mapping guide](feature-mapping.md) lists supported languages, frameworks and project layouts. Preview the map without writing feature records.
 
 ```bash
 clawpatch map --dry-run
