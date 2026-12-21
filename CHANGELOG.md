@@ -8,6 +8,8 @@
 
 - Refresh Oxfmt to 0.82.0, Oxlint to 1.97.0, and setup-node to 7.2.0 within the 48-hour policy, retaining Node 22 compatibility. Thanks @dependabot! #271 #272
 
+- Refresh js-tokens, TypeScript, Vite, pnpm and the validation tools while retaining the Node 22 runtime floor.
+
 ## 0.8.5 - 2026-12-05
 
 **Highlights:** HTTP context detection catches calls after keyword-property division and for-await regex bodies; security scanning and maintenance tooling are updated.

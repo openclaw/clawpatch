@@ -1,5 +1,5 @@
 import { providerByName } from "./provider.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   access,
   chmod,
@@ -3426,46 +3426,14 @@ describe("workflow", () => {
   });
 
   it("blocks fix when git cleanliness cannot be verified", async () => {
-    const root = await fixtureRoot("clawpatch-non-git-fix-");
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await nonGitFixFixture();
     await expect(fixCommand(context, { finding })).rejects.toMatchObject({
       code: "dirty-worktree",
     });
-
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("allows fix in non-Git roots when the Codex Git check is explicitly skipped", async () => {
-    const root = await fixtureRoot("clawpatch-non-git-fix-skip-");
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { root, context, finding } = await nonGitFixFixture();
     const paths = statePaths(join(root, ".clawpatch"));
     const feature = (await readFeatures(paths))[0];
     await writeFeature(paths, {
@@ -3489,7 +3457,6 @@ describe("workflow", () => {
       filesChanged: 1,
     });
     expect(patches[0]?.filesChanged).toEqual(["src/index.ts"]);
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("fails fix when configured validation fails", async () => {
@@ -5238,3 +5205,26 @@ describe("workflow", () => {
     });
   });
 });
+
+async function nonGitFixFixture() {
+  const root = await fixtureRoot("clawpatch-non-git-fix-");
+  vi.stubEnv("CLAWPATCH_PROVIDER", "mock");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  await writeFixture(
+    root,
+    "package.json",
+    JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
+  );
+  await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
+  const context = await makeContext(testOptions(root));
+
+  await initCommand(context, {});
+  await mapCommand(context);
+  const reviewed = (await reviewCommand(context, { limit: "1" })) as {
+    next: string;
+  };
+  const finding = reviewed.next.split(" ").at(-1) ?? "";
+  return { root, context, finding };
+}

@@ -490,7 +490,7 @@ let package = Package(
   });
 
   it("ignores SwiftPM custom paths that escape the repo", async () => {
-    const root = await fixtureRoot("clawpatch-swift-escape-");
+    const root = join(await fixtureRoot("clawpatch-swift-escape-"), "project");
     await writeFixture(
       root,
       "Package.swift",

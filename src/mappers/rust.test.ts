@@ -2,16 +2,11 @@ import { describe, expect, it } from "vitest";
 import { rustSeeds } from "./rust.js";
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-
-async function createTempDir() {
-  return await mkdtemp(join(tmpdir(), "clawpatch-rust-test-"));
-}
+import { fixtureRoot } from "../test-helpers.js";
 
 describe("Rust Mapper", () => {
   it("populates contextFiles for a basic binary crate", async () => {
-    const root = await createTempDir();
+    const root = await fixtureRoot("clawpatch-rust-test-");
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(
       join(root, "Cargo.toml"),
@@ -52,7 +47,7 @@ fn main() {}
   });
 
   it("cross-links lib.rs and main.rs", async () => {
-    const root = await createTempDir();
+    const root = await fixtureRoot("clawpatch-rust-test-");
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(
       join(root, "Cargo.toml"),
@@ -78,7 +73,7 @@ name = "dual_crate"
   });
 
   it("resolves modules beside a nested binary entrypoint", async () => {
-    const root = await createTempDir();
+    const root = await fixtureRoot("clawpatch-rust-test-");
     await mkdir(join(root, "src/bin/worker"), { recursive: true });
     await writeFile(join(root, "Cargo.toml"), `[package]\nname="nested_bin"`);
     await writeFile(join(root, "src/bin/worker/main.rs"), "mod protocol;");
@@ -94,7 +89,7 @@ name = "dual_crate"
   });
 
   it("resolves modules from a flat binary entrypoint stem", async () => {
-    const root = await createTempDir();
+    const root = await fixtureRoot("clawpatch-rust-test-");
     await mkdir(join(root, "src/bin/audit"), { recursive: true });
     await writeFile(join(root, "Cargo.toml"), `[package]\nname="flat_bin"`);
     await writeFile(join(root, "src/bin/audit.rs"), "mod output;");
@@ -110,7 +105,7 @@ name = "dual_crate"
   });
 
   it("resolves contextFiles for workspace members", async () => {
-    const root = await createTempDir();
+    const root = await fixtureRoot("clawpatch-rust-test-");
     await writeFile(
       join(root, "Cargo.toml"),
       `

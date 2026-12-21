@@ -9,7 +9,7 @@ const symlinkIt = process.platform === "win32" ? it.skip : it;
 
 describe("mapFeatures", () => {
   it("maps React Router routes and components in a nested frontend app", async () => {
-    const root = await fixtureRoot("clawpatch-react-router-map-");
+    const root = join(await fixtureRoot("clawpatch-react-router-map-"), "project");
     await writeFixture(root, "pnpm-workspace.yaml", "packages:\n  - frontend\n");
     await writeFixture(
       root,
@@ -536,7 +536,7 @@ describe("mapFeatures", () => {
   });
 
   symlinkIt("does not discover React packages through symlinked package roots", async () => {
-    const root = await fixtureRoot("clawpatch-react-symlink-package-");
+    const root = join(await fixtureRoot("clawpatch-react-symlink-package-"), "project");
     const outside = join(root, "../outside-react-package");
     const outsidePackages = join(root, "../outside-react-packages");
     await writeFixture(root, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
