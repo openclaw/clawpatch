@@ -127,32 +127,23 @@ export async function buildReviewPromptBundle(
     seenPromptFiles,
   );
   const tests = uniquePromptRefs(feature.tests, config.review.maxContextFiles, seenPromptFiles);
-  const includedPromptPaths = new Set([
-    ...owned.map((ref) => normalizePromptPath(ref.path)),
-    ...context.map((ref) => normalizePromptPath(ref.path)),
-    ...tests.map((ref) => normalizePromptPath(ref.path)),
-  ]);
   const omittedFiles = [
-    ...omittedPromptRefs(feature.ownedFiles, "owned", "maxOwnedFiles", includedPromptPaths),
-    ...omittedPromptRefs(feature.contextFiles, "context", "maxContextFiles", includedPromptPaths),
-    ...omittedPromptRefs(feature.tests, "test", "maxContextFiles", includedPromptPaths),
+    ...omittedPromptRefs(feature.ownedFiles, "owned", "maxOwnedFiles", seenPromptFiles),
+    ...omittedPromptRefs(feature.contextFiles, "context", "maxContextFiles", seenPromptFiles),
+    ...omittedPromptRefs(feature.tests, "test", "maxContextFiles", seenPromptFiles),
   ];
   const fileBlocks: string[] = [];
   const includedFiles: ReviewPromptFileManifest[] = [];
-  for (const ref of owned) {
-    const file = await fileBlockWithManifest(root, ref.path, "owned");
-    fileBlocks.push(file.block);
-    includedFiles.push(file.manifest);
-  }
-  for (const ref of context) {
-    const file = await fileBlockWithManifest(root, ref.path, "context");
-    fileBlocks.push(file.block);
-    includedFiles.push(file.manifest);
-  }
-  for (const ref of tests) {
-    const file = await fileBlockWithManifest(root, ref.path, "test");
-    fileBlocks.push(file.block);
-    includedFiles.push(file.manifest);
+  for (const [role, refs] of [
+    ["owned", owned],
+    ["context", context],
+    ["test", tests],
+  ] as const) {
+    for (const ref of refs) {
+      const file = await fileBlockWithManifest(root, ref.path, role);
+      fileBlocks.push(file.block);
+      includedFiles.push(file.manifest);
+    }
   }
   const customBlock =
     customPrompt !== null && customPrompt.trim() !== ""
@@ -166,25 +157,7 @@ ${customPrompt.trim()}
     maxOwnedFiles: config.review.maxOwnedFiles,
     maxContextFiles: config.review.maxContextFiles,
     includedFiles: includedFiles.map(
-      ({
-        path,
-        role,
-        bytes,
-        includedBytes,
-        includedStartLine,
-        includedEndLine,
-        includedLineRanges,
-        truncated,
-      }) => ({
-        path,
-        role,
-        bytes,
-        includedBytes,
-        includedStartLine,
-        includedEndLine,
-        includedLineRanges,
-        truncated,
-      }),
+      ({ readable: _readable, skippedReason: _reason, ...file }) => file,
     ),
     omittedFiles,
   };
@@ -274,7 +247,6 @@ ${fileBlocks.join("\n\n")}`;
     manifest: {
       ...promptContext,
       includedFiles,
-      omittedFiles,
       promptBytes,
       approximateTokens: Math.ceil(prompt.length / 4),
     },
@@ -365,7 +337,7 @@ function omittedPromptRefs<T extends { path: string }>(
   return omitted;
 }
 
-function normalizePromptPath(path: string): string {
+export function normalizePromptPath(path: string): string {
   return path.replace(/\\/gu, "/").replace(/^\.\/+/u, "");
 }
 
@@ -584,66 +556,49 @@ function fixPromptPaths(
   feature: FeatureRecord,
   config: ClawpatchConfig,
 ): string[] {
-  const paths: string[] = [];
-  const owned = feature.ownedFiles.slice(0, config.review.maxOwnedFiles);
-  const context = feature.contextFiles.slice(0, config.review.maxContextFiles);
-  const tests = feature.tests.slice(0, config.review.maxContextFiles);
   const allowed = new Map<string, string>();
-  const allowPath = (path: string): void => {
-    const normalizedPath = normalizePromptPath(path);
-    if (!allowed.has(normalizedPath)) {
-      allowed.set(normalizedPath, path);
-    }
-  };
-  for (const ref of feature.ownedFiles) {
-    allowPath(ref.path);
+  for (const { path } of [
+    ...feature.ownedFiles,
+    ...feature.contextFiles,
+    ...feature.tests,
+    ...feature.entrypoints,
+  ]) {
+    const key = normalizePromptPath(path);
+    if (!allowed.has(key)) allowed.set(key, path);
   }
-  for (const ref of feature.contextFiles) {
-    allowPath(ref.path);
-  }
-  for (const test of feature.tests) {
-    allowPath(test.path);
-  }
-  for (const entrypoint of feature.entrypoints) {
-    allowPath(entrypoint.path);
-  }
-  const push = (path: string): void => {
-    if (!paths.includes(path)) {
-      paths.push(path);
-    }
-  };
+
+  const paths = new Set<string>();
   for (const evidence of finding.evidence) {
-    const allowedPath = allowed.get(normalizePromptPath(evidence.path));
-    if (allowedPath !== undefined) {
-      push(allowedPath);
-    }
+    const path = allowed.get(normalizePromptPath(evidence.path));
+    if (path !== undefined) paths.add(path);
   }
-  for (const ref of owned) {
-    push(ref.path);
+  for (const { path } of [
+    ...feature.ownedFiles.slice(0, config.review.maxOwnedFiles),
+    ...feature.contextFiles.slice(0, config.review.maxContextFiles),
+    ...feature.tests.slice(0, config.review.maxContextFiles),
+  ]) {
+    paths.add(path);
   }
-  for (const ref of context) {
-    push(ref.path);
-  }
-  for (const test of tests) {
-    push(test.path);
-  }
-  return paths;
+  return [...paths];
+}
+
+async function readPromptFile(
+  root: string,
+  path: string,
+): Promise<{ contents: string } | { error: string }> {
+  const full = resolve(root, path);
+  if (!isInside(root, full)) return { error: "path escapes repository root" };
+  const realRoot = await realpath(root).catch(() => root);
+  const realFull = await realpath(full).catch(() => full);
+  if (!isInside(realRoot, realFull)) return { error: "path escapes repository root" };
+  const contents = await readFile(full, "utf8").catch(() => null);
+  return contents === null ? { error: "unreadable" } : { contents };
 }
 
 async function rawFileBlock(root: string, path: string): Promise<string> {
-  const full = resolve(root, path);
-  if (!isInside(root, full)) {
-    return `--- ${path}\n[path escapes repository root]`;
-  }
-  const realRoot = await realpath(root).catch(() => root);
-  const realFull = await realpath(full).catch(() => full);
-  if (!isInside(realRoot, realFull)) {
-    return `--- ${path}\n[path escapes repository root]`;
-  }
-  const contents = await readFile(full, "utf8").catch(() => null);
-  if (contents === null) {
-    return `--- ${path}\n[unreadable]`;
-  }
+  const file = await readPromptFile(root, path);
+  if ("error" in file) return `--- ${path}\n[${file.error}]`;
+  const { contents } = file;
   const truncated = contents.length > REVIEW_PROMPT_FILE_CHAR_LIMIT;
   const trimmed = truncated
     ? `${contents.slice(0, REVIEW_PROMPT_FILE_CHAR_LIMIT)}\n...[truncated]`
@@ -656,37 +611,13 @@ async function fileBlockWithManifest(
   path: string,
   role: ReviewPromptFileRole,
 ): Promise<{ block: string; manifest: ReviewPromptFileManifest }> {
-  const full = resolve(root, path);
-  if (!isInside(root, full)) {
-    return skippedFileBlock(path, role, "path escapes repository root");
-  }
-  const realRoot = await realpath(root).catch(() => root);
-  const realFull = await realpath(full).catch(() => full);
-  if (!isInside(realRoot, realFull)) {
-    return skippedFileBlock(path, role, "path escapes repository root");
-  }
-  const contents = await readFile(full, "utf8").catch(() => null);
-  if (contents === null) {
-    return {
-      block: `--- ${path}\n[unreadable]`,
-      manifest: {
-        path,
-        role,
-        bytes: 0,
-        includedBytes: 0,
-        includedStartLine: null,
-        includedEndLine: null,
-        includedLineRanges: [],
-        truncated: false,
-        readable: false,
-        skippedReason: "unreadable",
-      },
-    };
-  }
+  const file = await readPromptFile(root, path);
+  if ("error" in file) return skippedFileBlock(path, role, file.error);
+  const { contents } = file;
   const bytes = Buffer.byteLength(contents, "utf8");
   const excerpt = prefixExcerpt(contents);
   return {
-    block: `--- ${path} (${role}, ${rangeLabel(excerpt.includedLineRanges)}${
+    block: `--- ${path} (${role}, lines 1-${excerpt.includedEndLine}${
       excerpt.truncated ? ", truncated" : ""
     })\n${excerpt.body}`,
     manifest: {
@@ -694,9 +625,9 @@ async function fileBlockWithManifest(
       role,
       bytes,
       includedBytes: Buffer.byteLength(excerpt.includedContents, "utf8"),
-      includedStartLine: excerpt.includedLineRanges[0]?.startLine ?? null,
-      includedEndLine: excerpt.includedLineRanges.at(-1)?.endLine ?? null,
-      includedLineRanges: excerpt.includedLineRanges,
+      includedStartLine: 1,
+      includedEndLine: excerpt.includedEndLine,
+      includedLineRanges: [{ startLine: 1, endLine: excerpt.includedEndLine }],
       truncated: excerpt.truncated,
       readable: true,
       skippedReason: null,
@@ -710,7 +641,7 @@ function skippedFileBlock(
   reason: string,
 ): { block: string; manifest: ReviewPromptFileManifest } {
   return {
-    block: `--- ${path}\n[skipped: ${reason}]`,
+    block: `--- ${path}\n[${reason === "unreadable" ? reason : `skipped: ${reason}`}]`,
     manifest: {
       path,
       role,
@@ -729,45 +660,25 @@ function skippedFileBlock(
 function prefixExcerpt(contents: string): {
   body: string;
   includedContents: string;
-  includedLineRanges: ReviewPromptLineRange[];
+  includedEndLine: number;
   truncated: boolean;
 } {
   const truncated = contents.length > REVIEW_PROMPT_FILE_CHAR_LIMIT;
   const includedContents = truncated ? contents.slice(0, REVIEW_PROMPT_FILE_CHAR_LIMIT) : contents;
-  const includedEndLine = reviewLineCount(includedContents);
-  const body = `${numberedFileContents(includedContents, 1)}${
+  const lines = splitReviewLines(includedContents);
+  const includedEndLine = lines.length;
+  const body = `${lines.map((line, index) => `${index + 1} | ${line}`).join("\n")}${
     truncated ? `\n...[truncated after line ${includedEndLine}]` : ""
   }`;
   return {
     body,
     includedContents,
-    includedLineRanges: [{ startLine: 1, endLine: includedEndLine }],
+    includedEndLine,
     truncated,
   };
 }
 
-function rangeLabel(ranges: readonly ReviewPromptLineRange[]): string {
-  if (ranges.length === 0) {
-    return "no lines";
-  }
-  if (ranges.length === 1) {
-    const range = ranges[0]!;
-    return `lines ${range.startLine}-${range.endLine}`;
-  }
-  return `lines ${ranges.map((range) => `${range.startLine}-${range.endLine}`).join(", ")}`;
-}
-
-function numberedFileContents(contents: string, startLine: number): string {
-  return splitReviewLines(contents)
-    .map((line, index) => `${startLine + index} | ${line}`)
-    .join("\n");
-}
-
-function reviewLineCount(contents: string): number {
-  return splitReviewLines(contents).length;
-}
-
-function splitReviewLines(contents: string): string[] {
+export function splitReviewLines(contents: string): string[] {
   if (contents.length === 0) {
     return [""];
   }
@@ -775,7 +686,7 @@ function splitReviewLines(contents: string): string[] {
   return contents.endsWith("\n") ? lines.slice(0, -1) : lines;
 }
 
-function isInside(root: string, candidate: string): boolean {
+export function isInside(root: string, candidate: string): boolean {
   const relativePath = relative(root, candidate);
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }

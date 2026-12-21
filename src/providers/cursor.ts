@@ -5,80 +5,35 @@ import { runCommandArgs } from "../exec.js";
 import { ClawpatchError } from "../errors.js";
 import { providerExitCode } from "../provider-errors.js";
 import { extractJson, safeProviderPreview } from "../provider-json.js";
-import { parseOrThrow, parseReviewOutput } from "../provider-output.js";
+import { jsonProvider, type ProviderRequest } from "../provider-operations.js";
+import { reviewJsonSchema } from "../provider-schema.js";
 import { providerTimeoutMs } from "../provider-runtime.js";
-import {
-  agentMapJsonSchema,
-  fixPlanJsonSchema,
-  reviewJsonSchema,
-  revalidateJsonSchema,
-} from "../provider-schema.js";
-import type { PartitionedReviewOutput, Provider, ProviderOptions } from "../provider-types.js";
+import type { ProviderOptions } from "../provider-types.js";
+import type { CommandResult } from "../types.js";
 import { compareSemanticVersions } from "../provider-version.js";
-import {
-  AgentMapOutput,
-  CommandResult,
-  FixPlanOutput,
-  RevalidateOutput,
-  agentMapOutputSchema,
-  fixPlanOutputSchema,
-  revalidateOutputSchema,
-} from "../types.js";
 
 const CURSOR_DEFAULT_TIMEOUT_MS = 300_000;
 const CURSOR_MIN_SAFE_APP_VERSION = "2.5.0";
 const CURSOR_DARWIN_INFO_PLIST = "/Applications/Cursor.app/Contents/Info.plist";
 const CURSOR_EXPERIMENTAL_ENV = "CLAWPATCH_CURSOR_EXPERIMENTAL";
 const CURSOR_WRITE_ENV = "CLAWPATCH_CURSOR_ALLOW_WRITE";
-export const cursorProvider: Provider = {
-  name: "cursor",
-  async check(root: string): Promise<string> {
-    return await checkedCursorRuntimeVersion(root);
-  },
-  async map(root: string, prompt: string, options: ProviderOptions): Promise<AgentMapOutput> {
-    assertCursorProviderEnabled("map");
-    const output = await runCursorJson(root, prompt, options, agentMapJsonSchema, true);
-    return parseOrThrow(agentMapOutputSchema, output, "cursor agent-map");
-  },
-  async review(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<PartitionedReviewOutput> {
-    assertCursorProviderEnabled("review");
-    const output = await runCursorJson(root, prompt, options, reviewJsonSchema, true);
-    return parseReviewOutput(output);
-  },
-  async fix(root: string, prompt: string, options: ProviderOptions): Promise<FixPlanOutput> {
-    assertCursorProviderEnabled("fix");
-    assertCursorWriteEnabled();
-    const output = await runCursorJson(root, prompt, options, fixPlanJsonSchema, false);
-    return parseOrThrow(fixPlanOutputSchema, output, "cursor fix-plan");
-  },
-  async revalidate(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<RevalidateOutput> {
-    assertCursorProviderEnabled("revalidate");
-    const output = await runCursorJson(root, prompt, options, revalidateJsonSchema, true);
-    return parseOrThrow(revalidateOutputSchema, output, "cursor revalidate");
-  },
-};
+export const cursorProvider = jsonProvider("cursor", runCursorJson, checkedCursorRuntimeVersion);
 
-async function runCursorJson(
-  root: string,
-  prompt: string,
-  options: ProviderOptions,
-  schema: object,
-  readOnly: boolean,
-): Promise<unknown> {
+async function runCursorJson({
+  root,
+  prompt,
+  options,
+  schema,
+  readOnly,
+  operation,
+}: ProviderRequest): Promise<unknown> {
+  assertCursorProviderEnabled(operation);
+  if (!readOnly) assertCursorWriteEnabled();
   await checkedCursorRuntimeVersion(root);
   const dir = await mkdtemp(join(tmpdir(), "clawpatch-cursor-"));
   const promptPath = join(dir, "prompt.txt");
-  await writeFile(promptPath, cursorPrompt(prompt, schema, readOnly), "utf8");
-
   try {
+    await writeFile(promptPath, cursorPrompt(prompt, schema, readOnly), "utf8");
     const args = cursorAgentArgs(root, options, readOnly, promptPath);
     const result = await runCursorAgent(root, args);
     if (result.exitCode !== 0) {

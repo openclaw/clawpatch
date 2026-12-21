@@ -5,68 +5,18 @@ import { runCommandArgs } from "../exec.js";
 import { ClawpatchError } from "../errors.js";
 import { providerExitCode } from "../provider-errors.js";
 import { extractJson } from "../provider-json.js";
-import { parseOrThrow, parseReviewOutput } from "../provider-output.js";
-import { providerCheckTimeoutMs, providerTimeoutMs } from "../provider-runtime.js";
-import {
-  agentMapJsonSchema,
-  fixPlanJsonSchema,
-  reviewJsonSchema,
-  revalidateJsonSchema,
-} from "../provider-schema.js";
-import type { PartitionedReviewOutput, Provider, ProviderOptions } from "../provider-types.js";
-import {
-  AgentMapOutput,
-  FixPlanOutput,
-  RevalidateOutput,
-  agentMapOutputSchema,
-  fixPlanOutputSchema,
-  revalidateOutputSchema,
-} from "../types.js";
+import { jsonProvider, type ProviderRequest } from "../provider-operations.js";
+import { providerTimeoutMs } from "../provider-runtime.js";
 
-export const grokProvider: Provider = {
-  name: "grok",
-  async check(root: string): Promise<string> {
-    const result = await runCommandArgs("grok", ["--version"], root, undefined, {
-      timeoutMs: providerCheckTimeoutMs(),
-    });
-    if (result.exitCode !== 0) {
-      throw new ClawpatchError("grok CLI not available", 4, "provider-auth");
-    }
-    return result.stdout.trim();
-  },
-  async map(root: string, prompt: string, options: ProviderOptions): Promise<AgentMapOutput> {
-    const output = await runGrokJson(root, prompt, options.model, agentMapJsonSchema, true);
-    return parseOrThrow(agentMapOutputSchema, output, "grok agent-map");
-  },
-  async review(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<PartitionedReviewOutput> {
-    const output = await runGrokJson(root, prompt, options.model, reviewJsonSchema, true);
-    return parseReviewOutput(output);
-  },
-  async fix(root: string, prompt: string, options: ProviderOptions): Promise<FixPlanOutput> {
-    const output = await runGrokJson(root, prompt, options.model, fixPlanJsonSchema, false);
-    return parseOrThrow(fixPlanOutputSchema, output, "grok fix-plan");
-  },
-  async revalidate(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<RevalidateOutput> {
-    const output = await runGrokJson(root, prompt, options.model, revalidateJsonSchema, true);
-    return parseOrThrow(revalidateOutputSchema, output, "grok revalidate");
-  },
-};
+export const grokProvider = jsonProvider("grok", runGrokJson);
 
-async function runGrokJson(
-  root: string,
-  prompt: string,
-  model: string | null,
-  schema: object,
-  readOnly: boolean,
-): Promise<unknown> {
+async function runGrokJson({
+  root,
+  prompt,
+  options: { model },
+  schema,
+  readOnly,
+}: ProviderRequest): Promise<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "clawpatch-grok-"));
   const promptPath = join(dir, "prompt.txt");
   try {

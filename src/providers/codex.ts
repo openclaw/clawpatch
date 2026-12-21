@@ -5,75 +5,26 @@ import { runCommandArgs } from "../exec.js";
 import { ClawpatchError } from "../errors.js";
 import { providerExitCode } from "../provider-errors.js";
 import { parseCodexJson } from "../provider-json.js";
-import { parseOrThrow, parseReviewOutput } from "../provider-output.js";
-import { providerCheckTimeoutMs, providerTimeoutMs } from "../provider-runtime.js";
-import {
-  agentMapJsonSchema,
-  fixPlanJsonSchema,
-  reviewJsonSchema,
-  revalidateJsonSchema,
-} from "../provider-schema.js";
-import type { PartitionedReviewOutput, Provider, ProviderOptions } from "../provider-types.js";
-import {
-  AgentMapOutput,
-  FixPlanOutput,
-  RevalidateOutput,
-  agentMapOutputSchema,
-  fixPlanOutputSchema,
-  revalidateOutputSchema,
-  type CodexConfig,
-} from "../types.js";
+import { jsonProvider, type ProviderRequest } from "../provider-operations.js";
+import { providerTimeoutMs } from "../provider-runtime.js";
+import type { ProviderOptions } from "../provider-types.js";
+import type { CodexConfig } from "../types.js";
 
-export const codexProvider: Provider = {
-  name: "codex",
-  async check(root: string): Promise<string> {
-    const result = await runCommandArgs("codex", ["--version"], root, undefined, {
-      timeoutMs: providerCheckTimeoutMs(),
-    });
-    if (result.exitCode !== 0) {
-      throw new ClawpatchError("codex CLI not available", 4, "provider-auth");
-    }
-    return result.stdout.trim();
-  },
-  async map(root: string, prompt: string, options: ProviderOptions): Promise<AgentMapOutput> {
-    const output = await runCodexJson(root, prompt, options, agentMapJsonSchema);
-    return parseOrThrow(agentMapOutputSchema, output, "codex agent-map");
-  },
-  async review(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<PartitionedReviewOutput> {
-    const output = await runCodexJson(root, prompt, options, reviewJsonSchema);
-    return parseReviewOutput(output);
-  },
-  async fix(root: string, prompt: string, options: ProviderOptions): Promise<FixPlanOutput> {
-    const output = await runCodexJson(root, prompt, options, fixPlanJsonSchema, "workspace-write");
-    return parseOrThrow(fixPlanOutputSchema, output, "codex fix-plan");
-  },
-  async revalidate(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<RevalidateOutput> {
-    const output = await runCodexJson(root, prompt, options, revalidateJsonSchema);
-    return parseOrThrow(revalidateOutputSchema, output, "codex revalidate");
-  },
-};
+export const codexProvider = jsonProvider("codex", runCodexJson);
 
 const CODEX_DEFAULT_TIMEOUT_MS = 300_000;
-async function runCodexJson(
-  root: string,
-  prompt: string,
-  options: ProviderOptions,
-  schema: object,
-  sandbox = "read-only",
-): Promise<unknown> {
+async function runCodexJson({
+  root,
+  prompt,
+  options,
+  schema,
+  readOnly,
+}: ProviderRequest): Promise<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "clawpatch-codex-"));
   const schemaPath = join(dir, "schema.json");
   const outputPath = join(dir, "output.json");
-  await writeFile(schemaPath, JSON.stringify(schema), "utf8");
   try {
+    await writeFile(schemaPath, JSON.stringify(schema), "utf8");
     const args = [
       "exec",
       "--cd",
@@ -83,7 +34,7 @@ async function runCodexJson(
       "--output-last-message",
       outputPath,
     ];
-    addCodexSandboxArgs(args, sandbox);
+    addCodexSandboxArgs(args, readOnly ? "read-only" : "workspace-write");
     addCodexModelArgs(args, options);
     args.push("-");
     const result = await runCommandArgs("codex", args, root, prompt, {

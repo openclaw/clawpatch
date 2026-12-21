@@ -5,76 +5,25 @@ import { runCommandArgs } from "../exec.js";
 import { ClawpatchError } from "../errors.js";
 import { providerExitCode } from "../provider-errors.js";
 import { extractJson, safeProviderPreview } from "../provider-json.js";
-import { parseOrThrow, parseReviewOutput } from "../provider-output.js";
-import { providerCheckTimeoutMs, providerTimeoutMs } from "../provider-runtime.js";
-import {
-  agentMapJsonSchema,
-  fixPlanJsonSchema,
-  reviewJsonSchema,
-  revalidateJsonSchema,
-} from "../provider-schema.js";
-import type { PartitionedReviewOutput, Provider, ProviderOptions } from "../provider-types.js";
-import {
-  AgentMapOutput,
-  FixPlanOutput,
-  RevalidateOutput,
-  agentMapOutputSchema,
-  fixPlanOutputSchema,
-  revalidateOutputSchema,
-  type ReasoningEffort,
-} from "../types.js";
+import { jsonProvider, type ProviderRequest } from "../provider-operations.js";
+import { providerTimeoutMs } from "../provider-runtime.js";
+import type { ReasoningEffort } from "../types.js";
 
 const PI_DEFAULT_TIMEOUT_MS = 180_000;
 
-export const piProvider: Provider = {
-  name: "pi",
-  async check(root: string): Promise<string> {
-    const result = await runCommandArgs("pi", ["--version"], root, undefined, {
-      timeoutMs: providerCheckTimeoutMs(),
-    });
-    if (result.exitCode !== 0) {
-      throw new ClawpatchError("pi CLI not available", 4, "provider-auth");
-    }
-    return result.stdout.trim() || result.stderr.trim();
-  },
-  async map(root: string, prompt: string, options: ProviderOptions): Promise<AgentMapOutput> {
-    const output = await runPiJson(root, prompt, options, agentMapJsonSchema, true);
-    return parseOrThrow(agentMapOutputSchema, output, "pi map");
-  },
-  async review(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<PartitionedReviewOutput> {
-    const output = await runPiJson(root, prompt, options, reviewJsonSchema, true);
-    return parseReviewOutput(output);
-  },
-  async fix(root: string, prompt: string, options: ProviderOptions): Promise<FixPlanOutput> {
-    const output = await runPiJson(root, prompt, options, fixPlanJsonSchema, false);
-    return parseOrThrow(fixPlanOutputSchema, output, "pi fix-plan");
-  },
-  async revalidate(
-    root: string,
-    prompt: string,
-    options: ProviderOptions,
-  ): Promise<RevalidateOutput> {
-    const output = await runPiJson(root, prompt, options, revalidateJsonSchema, true);
-    return parseOrThrow(revalidateOutputSchema, output, "pi revalidate");
-  },
-};
+export const piProvider = jsonProvider("pi", runPiJson);
 
-async function runPiJson(
-  root: string,
-  prompt: string,
-  options: ProviderOptions,
-  schema: object,
-  readOnly: boolean,
-): Promise<unknown> {
+async function runPiJson({
+  root,
+  prompt,
+  options,
+  schema,
+  readOnly,
+}: ProviderRequest): Promise<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "clawpatch-pi-"));
   const promptPath = join(dir, "prompt.txt");
-  await writeFile(promptPath, piPrompt(prompt, schema, readOnly), "utf8");
-
   try {
+    await writeFile(promptPath, piPrompt(prompt, schema, readOnly), "utf8");
     const args = [
       "-p",
       "--no-session",

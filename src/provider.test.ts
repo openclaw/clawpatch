@@ -7,7 +7,7 @@ import { evidenceRefSchema, revalidateOutputSchema, reviewOutputSchema } from ".
 
 const {
   addClaudeModelArgs,
-  acpxFailureMessage,
+  acpxFailure,
   assertCursorRuntimeVersionAllowed,
   acpxPromptRetries,
   addCodexConfigArgs,
@@ -20,8 +20,7 @@ const {
   claudeAuthContext,
   claudeEffort,
   claudeEnv,
-  claudeExitCode,
-  claudeFailureMessage,
+  claudeFailure,
   claudeTimeoutMs,
   codexFailureMessage,
   codexTimeoutMs,
@@ -1116,15 +1115,15 @@ describe("Claude provider helpers", () => {
   });
 
   it("does not include stdout or prompt previews in Claude failure messages", () => {
-    const message = claudeFailureMessage("SOURCE_CONTEXT_SECRET", "SOURCE_CONTEXT_SECRET", 1);
+    const message = claudeFailure("SOURCE_CONTEXT_SECRET", "SOURCE_CONTEXT_SECRET", 1).message;
 
     expect(message).toBe("claude provider failed");
     expect(message).not.toContain("SOURCE_CONTEXT_SECRET");
   });
 
   it("classifies Claude stderr failures without leaking stderr text", () => {
-    const auth = claudeFailureMessage("", "authentication failed for SOURCE_CONTEXT_SECRET", 1);
-    const quota = claudeFailureMessage("", "rate limit exceeded for SOURCE_CONTEXT_SECRET", 1);
+    const auth = claudeFailure("", "authentication failed for SOURCE_CONTEXT_SECRET", 1).message;
+    const quota = claudeFailure("", "rate limit exceeded for SOURCE_CONTEXT_SECRET", 1).message;
 
     expect(auth).toBe("claude provider auth/config failed");
     expect(quota).toBe("claude provider quota/rate-limit failed");
@@ -1141,12 +1140,12 @@ describe("Claude provider helpers", () => {
       result: "SOURCE_CONTEXT_SECRET",
     });
 
-    const message = claudeFailureMessage(stdout, "", 1);
+    const message = claudeFailure(stdout, "", 1).message;
 
     expect(message).toContain("claude provider auth/config failed");
     expect(message).toContain("error=authentication_failed");
     expect(message).not.toContain("SOURCE_CONTEXT_SECRET");
-    expect(claudeExitCode(stdout, "", 1)).toBe(4);
+    expect(claudeFailure(stdout, "", 1).exitCode).toBe(4);
   });
 
   it("classifies Claude print-mode API status envelopes", () => {
@@ -1165,12 +1164,14 @@ describe("Claude provider helpers", () => {
       result: "SOURCE_CONTEXT_SECRET",
     });
 
-    expect(claudeFailureMessage(auth, "", 1)).toContain("claude provider auth/config failed");
-    expect(claudeExitCode(auth, "", 1)).toBe(4);
-    expect(claudeFailureMessage(quota, "", 1)).toContain("claude provider quota/rate-limit failed");
-    expect(claudeExitCode(quota, "", 1)).toBe(5);
-    expect(claudeFailureMessage(auth, "", 1)).not.toContain("SOURCE_CONTEXT_SECRET");
-    expect(claudeFailureMessage(quota, "", 1)).not.toContain("SOURCE_CONTEXT_SECRET");
+    expect(claudeFailure(auth, "", 1).message).toContain("claude provider auth/config failed");
+    expect(claudeFailure(auth, "", 1).exitCode).toBe(4);
+    expect(claudeFailure(quota, "", 1).message).toContain(
+      "claude provider quota/rate-limit failed",
+    );
+    expect(claudeFailure(quota, "", 1).exitCode).toBe(5);
+    expect(claudeFailure(auth, "", 1).message).not.toContain("SOURCE_CONTEXT_SECRET");
+    expect(claudeFailure(quota, "", 1).message).not.toContain("SOURCE_CONTEXT_SECRET");
   });
 
   it("surfaces the reported OAuth failure shape without leaking result text", () => {
@@ -1185,14 +1186,14 @@ describe("Claude provider helpers", () => {
       }),
     ].join("\n");
 
-    const message = claudeFailureMessage(stdout, "", 1);
+    const message = claudeFailure(stdout, "", 1).message;
 
     expect(message).toContain("claude provider auth/config failed");
     expect(message).toContain("error=authentication_failed");
     expect(message).toContain("is_error=true");
     expect(message).toContain("reason=not-logged-in");
     expect(message).not.toContain("Please run /login");
-    expect(claudeExitCode(stdout, "", 1)).toBe(4);
+    expect(claudeFailure(stdout, "", 1).exitCode).toBe(4);
   });
 
   it("omits Claude error.message from stdout failure signals", () => {
@@ -1203,17 +1204,17 @@ describe("Claude provider helpers", () => {
       result: "SOURCE_CONTEXT_SECRET",
     });
 
-    const message = claudeFailureMessage(stdout, "", 1);
+    const message = claudeFailure(stdout, "", 1).message;
 
     expect(message).toContain("error=invalid_request");
     expect(message).not.toContain("SOURCE_CONTEXT_SECRET");
   });
 
   it("classifies Claude provider failures by exit convention", () => {
-    expect(claudeExitCode("", "authentication failed", 1)).toBe(4);
-    expect(claudeExitCode("", "rate limit exceeded", 1)).toBe(5);
-    expect(claudeExitCode("", "command timed out after 1ms", 124)).toBe(1);
-    expect(claudeExitCode("", "other", 1)).toBe(1);
+    expect(claudeFailure("", "authentication failed", 1).exitCode).toBe(4);
+    expect(claudeFailure("", "rate limit exceeded", 1).exitCode).toBe(5);
+    expect(claudeFailure("", "command timed out after 1ms", 124).exitCode).toBe(1);
+    expect(claudeFailure("", "other", 1).exitCode).toBe(1);
   });
 
   it("parses Claude versions and blocks verified vulnerable ranges", () => {
@@ -1380,6 +1381,12 @@ describe("parseAcpxAgent", () => {
 });
 
 describe("extractAcpxJson", () => {
+  it("ignores non-envelope values without losing valid messages", () => {
+    const output = ["null", "false", textChunk("agent_message_chunk", '{"ok":true}')].join("\n");
+    expect(extractAcpxJson(output)).toEqual({ ok: true });
+    expectMalformed(() => extractAcpxJson("null"), /no extractable text/u);
+  });
+
   it("reconstructs JSON from agent_message_chunk stream", () => {
     const stdout = [
       textChunk("agent_message_chunk", '{"findings":'),
@@ -1606,7 +1613,7 @@ describe("extractAcpxJson", () => {
   });
 });
 
-describe("acpxFailureMessage", () => {
+describe("acpxFailure", () => {
   it("does not include raw prompt envelopes from ACPX stdout", () => {
     const secretPrompt = "SOURCE_CONTEXT_SECRET";
     const stdout = [
@@ -1629,7 +1636,7 @@ describe("acpxFailureMessage", () => {
       }),
     ].join("\n");
 
-    const message = acpxFailureMessage(stdout, "", 3);
+    const message = acpxFailure(stdout, "", 3).message;
 
     expect(message).toContain("acpx provider failed");
     expect(message).toContain("acpxCode=TIMEOUT");

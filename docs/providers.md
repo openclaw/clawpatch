@@ -126,6 +126,7 @@ ACP-compatible coding agent.
 - fix: `--approve-all`
 - output: `--format json --json-strict --suppress-reads`, parsed from known ACP NDJSON envelope kinds
 - tested envelope shape: `acpx@^0.8.0`
+- Lines without a JSON-RPC envelope are ignored. A stream without usable output reports a provider error.
 - timeout: 180 seconds by default, override with `CLAWPATCH_ACPX_TIMEOUT_MS` or `CLAWPATCH_PROVIDER_TIMEOUT_MS`
 
 Permission caveat: `acpx --approve-all` is not the same as `codex --sandbox
