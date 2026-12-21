@@ -4,7 +4,7 @@ import { join } from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { ClawpatchError } from "./errors.js";
-import { ensureDir, nowIso, pathExists, readJson, writeJson } from "./fs.js";
+import { ensureDir, isNodeError, nowIso, pathExists, readJson, writeJson } from "./fs.js";
 import {
   FeatureRecord,
   FindingRecord,
@@ -59,7 +59,6 @@ export function statePaths(stateDir: string): StatePaths {
 
 export async function ensureStateDirs(paths: StatePaths): Promise<void> {
   await Promise.all([
-    ensureDir(paths.stateDir),
     ensureDir(paths.features),
     ensureDir(paths.findings),
     ensureDir(paths.runs),
@@ -102,7 +101,6 @@ export async function claimFeature(
   lock: FeatureLock,
   options: ClaimFeatureOptions = {},
 ): Promise<FeatureRecord> {
-  await ensureDir(paths.locks);
   return withFeatureLockMutation(paths, featureId, () =>
     claimFeatureUnderMutationLock(paths, featureId, lock, options),
   );
@@ -115,18 +113,21 @@ async function claimFeatureUnderMutationLock(
   options: ClaimFeatureOptions,
 ): Promise<FeatureRecord> {
   const lockPath = featureLockPath(paths, featureId);
-  let lockFileCreated = false;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     let handle;
     try {
       handle = await open(lockPath, "wx");
       await handle.writeFile(`${JSON.stringify(lock, null, 2)}\n`, "utf8");
-      lockFileCreated = true;
       break;
     } catch (error: unknown) {
       if (isNodeError(error, "EEXIST")) {
-        if (attempt === 0 && (await reclaimStaleFeatureLock(paths, featureId, options.staleLock))) {
-          continue;
+        if (attempt === 0) {
+          const cleared = await clearStaleFeatureLockUnderMutationLock(
+            paths,
+            featureId,
+            options.staleLock,
+          );
+          if (cleared !== null) continue;
         }
         throw new ClawpatchError(`feature locked: ${featureId}`, 7, "lock-conflict");
       }
@@ -139,9 +140,6 @@ async function claimFeatureUnderMutationLock(
     } finally {
       await handle?.close();
     }
-  }
-  if (!lockFileCreated) {
-    throw new ClawpatchError(`feature locked: ${featureId}`, 7, "lock-conflict");
   }
 
   try {
@@ -212,8 +210,8 @@ export async function clearStaleFeatureLocks(
     const cleared = await withFeatureLockMutation(paths, featureId, () =>
       clearStaleFeatureLockUnderMutationLock(paths, featureId, options),
     );
-    featuresCleared += cleared.featureCleared ? 1 : 0;
-    lockFilesCleared += cleared.lockFileCleared ? 1 : 0;
+    featuresCleared += cleared?.featureCleared ? 1 : 0;
+    lockFilesCleared += cleared?.lockFileCleared ? 1 : 0;
   }
   return { featuresCleared, lockFilesCleared };
 }
@@ -291,49 +289,24 @@ function recordPath(directory: string, id: string): string {
   return join(directory, `${id}.json`);
 }
 
-async function reclaimStaleFeatureLock(
+async function clearStaleFeatureLockUnderMutationLock(
   paths: StatePaths,
   featureId: string,
   options: FeatureLockReclaimOptions = {},
-): Promise<boolean> {
+): Promise<{ featureCleared: boolean; lockFileCleared: boolean } | null> {
   const [feature, fileLock] = await Promise.all([
     readFeature(paths, featureId),
     readFeatureLockFile(paths, featureId),
   ]);
   const featureLock = feature?.lock ?? null;
   if (featureLock === null && fileLock === null) {
-    return false;
+    return null;
   }
   if (featureLock !== null && !isStaleLocalFeatureLock(featureLock, options)) {
-    return false;
+    return null;
   }
   if (fileLock !== null && !isStaleLocalFeatureLock(fileLock, options)) {
-    return false;
-  }
-  if (featureLock !== null && feature !== null) {
-    await writeFeature(paths, clearFeatureRecordLock(feature));
-  }
-  if (fileLock !== null) {
-    await deleteFeatureLockFile(paths, featureId);
-  }
-  return true;
-}
-
-async function clearStaleFeatureLockUnderMutationLock(
-  paths: StatePaths,
-  featureId: string,
-  options: FeatureLockReclaimOptions,
-): Promise<{ featureCleared: boolean; lockFileCleared: boolean }> {
-  const [feature, fileLock] = await Promise.all([
-    readFeature(paths, featureId),
-    readFeatureLockFile(paths, featureId),
-  ]);
-  const featureLock = feature?.lock ?? null;
-  if (featureLock !== null && !isStaleLocalFeatureLock(featureLock, options)) {
-    return { featureCleared: false, lockFileCleared: false };
-  }
-  if (fileLock !== null && !isStaleLocalFeatureLock(fileLock, options)) {
-    return { featureCleared: false, lockFileCleared: false };
+    return null;
   }
   if (featureLock !== null && feature !== null) {
     await writeFeature(paths, clearFeatureRecordLock(feature));
@@ -390,7 +363,7 @@ async function readFeatureLockFile(
   }
 }
 
-export function isStaleLocalFeatureLock(
+function isStaleLocalFeatureLock(
   lock: FeatureLock,
   options: FeatureLockReclaimOptions = {},
 ): boolean {
@@ -412,8 +385,4 @@ function defaultIsPidAlive(pid: number): boolean {
     }
     return true;
   }
-}
-
-function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === code;
 }

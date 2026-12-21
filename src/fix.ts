@@ -14,7 +14,7 @@ import { stableId } from "./id.js";
 import { providerByName } from "./provider.js";
 import { buildFixPrompt } from "./prompt.js";
 import { readFeatures, readFinding, writeFinding, writePatchAttempt } from "./state.js";
-import type { CommandResult, FindingRecord, FixPlanOutput, PatchAttempt } from "./types.js";
+import type { CommandResult, FixPlanOutput, PatchAttempt } from "./types.js";
 import { validationCommandsForFeature } from "./validation.js";
 
 export async function fixCommand(
@@ -80,7 +80,14 @@ export async function fixCommand(
     };
   }
   await writePatchAttempt(loaded.paths, initialPatch);
-  const startedAt = nowIso();
+  const invocation = {
+    name: provider.name,
+    model: config.provider.model,
+    reasoningEffort: config.provider.reasoningEffort,
+    requestId: null,
+    startedAt: nowIso(),
+  };
+  const linkedPatchAttemptIds = [...new Set([...finding.linkedPatchAttemptIds, patchAttemptId])];
   const beforeChanged = await sourceChangedSnapshots(loaded.root, loaded.paths.stateDir);
   let plan: FixPlanOutput;
   try {
@@ -93,21 +100,12 @@ export async function fixCommand(
       status: "failed",
       filesChanged: changedPathsBetweenSnapshots(beforeChanged, afterChanged),
       plan: `${initialPatch.plan}\n\nProvider failed: ${message}`,
-      provider: {
-        name: provider.name,
-        model: config.provider.model,
-        reasoningEffort: config.provider.reasoningEffort,
-        requestId: null,
-        startedAt,
-        finishedAt: nowIso(),
-      },
+      provider: { ...invocation, finishedAt: nowIso() },
       updatedAt: nowIso(),
     });
     await writeFinding(loaded.paths, {
       ...finding,
-      linkedPatchAttemptIds: Array.from(
-        new Set([...finding.linkedPatchAttemptIds, patchAttemptId]),
-      ),
+      linkedPatchAttemptIds,
       updatedAt: nowIso(),
     });
     throw error;
@@ -132,24 +130,16 @@ export async function fixCommand(
     filesChanged,
     commandsRun,
     testResults: commandsRun,
-    provider: {
-      name: provider.name,
-      model: config.provider.model,
-      reasoningEffort: config.provider.reasoningEffort,
-      requestId: null,
-      startedAt,
-      finishedAt: nowIso(),
-    },
+    provider: { ...invocation, finishedAt: nowIso() },
     updatedAt: nowIso(),
   };
   await writePatchAttempt(loaded.paths, patch);
-  const updatedFinding: FindingRecord = {
+  await writeFinding(loaded.paths, {
     ...finding,
-    linkedPatchAttemptIds: Array.from(new Set([...finding.linkedPatchAttemptIds, patchAttemptId])),
+    linkedPatchAttemptIds,
     status: failed ? "open" : "uncertain",
     updatedAt: nowIso(),
-  };
-  await writeFinding(loaded.paths, updatedFinding);
+  });
   if (failed) {
     throw new ClawpatchError("validation failed after applying fix", 6, "validation-failed");
   }
@@ -162,13 +152,9 @@ export async function fixCommand(
     changedFiles: filesChanged.length === 0 ? "none" : filesChanged.join(", "),
     commands: commandsRun.length,
     validation:
-      commandsRun.length === 0
-        ? "none"
-        : commandsRun
-            .map((result) => `${result.command} => ${result.exitCode ?? "unknown"}`)
-            .join("; "),
-    next: failed
-      ? `inspect ${patchAttemptId}`
-      : `clawpatch revalidate --finding ${finding.findingId}`,
+      commandsRun
+        .map(({ command, exitCode }) => `${command} => ${exitCode ?? "unknown"}`)
+        .join("; ") || "none",
+    next: `clawpatch revalidate --finding ${finding.findingId}`,
   };
 }

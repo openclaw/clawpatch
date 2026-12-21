@@ -1,6 +1,6 @@
 import { FeatureRecord, FindingRecord } from "./types.js";
 
-type Flags = Record<string, string | boolean>;
+import { hasFileFilter, stringFlag, type CommandFlags as Flags } from "./command-support.js";
 
 export function selectReviewCandidates(
   features: FeatureRecord[],
@@ -25,12 +25,7 @@ export function selectFeaturesByIdList(
 ): FeatureRecord[] {
   const featuresById = new Map(features.map((feature) => [feature.featureId, feature]));
   const selected: FeatureRecord[] = [];
-  const seen = new Set<string>();
-  for (const featureId of featureIds) {
-    if (seen.has(featureId)) {
-      continue;
-    }
-    seen.add(featureId);
+  for (const featureId of new Set(featureIds)) {
     const feature = featuresById.get(featureId);
     if (feature !== undefined) {
       selected.push(feature);
@@ -62,8 +57,7 @@ export function filterFindingsByChangedOwnedFiles(
 export function limitFeatures(features: FeatureRecord[], flags: Flags): FeatureRecord[] {
   const explicitLimit = stringFlag(flags, "limit");
   if (explicitLimit === undefined) {
-    const unlimited = stringFlag(flags, "since") !== undefined || flags["includeDirty"] === true;
-    return features.slice(0, unlimited ? features.length : 1);
+    return features.slice(0, hasFileFilter(flags) ? features.length : 1);
   }
   const limit = Number(explicitLimit);
   return features.slice(0, Number.isFinite(limit) && limit > 0 ? limit : 1);
@@ -118,16 +112,10 @@ function featureTouchesFiles(
   changed: Set<string>,
   includeContext: boolean,
 ): boolean {
-  const featureFiles = new Set([
-    ...feature.ownedFiles.map((file) => file.path),
-    ...(includeContext ? feature.contextFiles.map((file) => file.path) : []),
-  ]);
-  for (const file of changed) {
-    if (featureFiles.has(file)) {
-      return true;
-    }
-  }
-  return false;
+  return (
+    feature.ownedFiles.some((file) => changed.has(file.path)) ||
+    (includeContext && feature.contextFiles.some((file) => changed.has(file.path)))
+  );
 }
 
 function featureMatchesProject(
@@ -143,7 +131,7 @@ function featureMatchesProject(
     return true;
   }
   if (normalizedProject === ".") {
-    return feature.tags.includes("project-root:.");
+    return false;
   }
   return featurePaths(feature).some(
     (path) => path === normalizedProject || path.startsWith(`${normalizedProject}/`),
@@ -207,9 +195,4 @@ function findingRank(finding: FindingRecord): number {
         ? 1
         : 2;
   return bucket * 1000 + confidenceRank * 100 + severityRank;
-}
-
-function stringFlag(flags: Flags, name: string): string | undefined {
-  const value = flags[name];
-  return typeof value === "string" ? value : undefined;
 }

@@ -1,3 +1,4 @@
+import { stringFlag } from "./command-support.js";
 import { parseTimeoutMs } from "./timeout.js";
 import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
@@ -24,7 +25,8 @@ export async function openPrCommand(
   const force = flags["force"] === true;
   validatePrPatch(patch, force);
   const git = await discoverGit(loaded.root);
-  if (git.root === null) {
+  const gitRoot = git.root;
+  if (gitRoot === null) {
     throw new ClawpatchError("open-pr requires a git repository", 2, "not-git-repository");
   }
   const base = stringFlag(flags, "base") ?? git.defaultBranch;
@@ -48,30 +50,15 @@ export async function openPrCommand(
   const linkedFindings = findings.filter((finding) => patch.findingIds.includes(finding.findingId));
   const title = prTitle(stringFlag(flags, "title"), linkedFindings, patch);
   const body = renderPatchPrBody(patch, linkedFindings);
-  const gitFiles = await gitRelativePatchFiles(git.root, loaded.root, patch.filesChanged);
+  const gitFiles = await gitRelativePatchFiles(gitRoot, loaded.root, patch.filesChanged);
   const draft = flags["draft"] === true;
-  const dryRunStagePlan =
-    flags["dryRun"] === true && patch.git.commitSha === null
-      ? await patchStagePlan(
-          git.root,
-          await assertPatchWorktree(patch, git.root, loaded.paths.stateDir, gitFiles, force),
-        )
-      : null;
-  const branchExists =
-    flags["dryRun"] === true && patch.git.commitSha === null
-      ? await localBranchExists(git.root, branch)
-      : false;
-  const commands = plannedPrCommands(
-    patch,
-    branch,
-    base,
-    title,
-    gitFiles,
-    draft,
-    branchExists,
-    dryRunStagePlan,
-  );
+  const inspectWorktree = () =>
+    assertPatchWorktree(gitRoot, loaded.paths.stateDir, gitFiles, force);
   if (flags["dryRun"] === true) {
+    const stagePlan =
+      patch.git.commitSha === null ? await patchStagePlan(gitRoot, await inspectWorktree()) : null;
+    const branchExists = patch.git.commitSha === null && (await localBranchExists(gitRoot, branch));
+    const commands = plannedPrCommands(patch, branch, base, title, draft, branchExists, stagePlan);
     return {
       dryRun: true,
       patchAttempt: patch.patchAttemptId,
@@ -84,33 +71,27 @@ export async function openPrCommand(
     };
   }
 
-  const patchWorktree = await assertPatchWorktree(
-    patch,
-    git.root,
-    loaded.paths.stateDir,
-    gitFiles,
-    force,
-  );
   let commitSha = patch.git.commitSha;
   const hadRecordedCommit = commitSha !== null;
   if (commitSha === null) {
     const patchBaseSha = assertDefined(patch.git.baseSha, "missing patch base");
-    const targetBranchExists = await localBranchExists(git.root, branch);
+    const patchWorktree = await inspectWorktree();
+    const targetBranchExists = await localBranchExists(gitRoot, branch);
     if (targetBranchExists) {
-      await assertRefAtPatchBase(git.root, branch, patch);
+      await assertRefAtPatchBase(gitRoot, branch, patch);
     }
     if (git.currentBranch !== branch) {
       const switchArgs = targetBranchExists
         ? ["switch", branch]
         : ["switch", "-c", branch, patchBaseSha];
-      await checkedRun("git switch", runCommandArgs("git", switchArgs, git.root));
+      await checkedRun("git switch", runCommandArgs("git", switchArgs, gitRoot));
     }
-    await assertRefAtPatchBase(git.root, "HEAD", patch);
-    const stagePlan = await patchStagePlan(git.root, patchWorktree);
+    await assertRefAtPatchBase(gitRoot, "HEAD", patch);
+    const stagePlan = await patchStagePlan(gitRoot, patchWorktree);
     if (stagePlan.addFiles.length > 0) {
       await checkedRun(
         "git add",
-        runCommandArgs("git", ["add", "--", ...stagePlan.addFiles.map(gitPathspec)], git.root),
+        runCommandArgs("git", ["add", "--", ...stagePlan.addFiles.map(gitPathspec)], gitRoot),
       );
     }
     if (stagePlan.updateFiles.length > 0) {
@@ -119,7 +100,7 @@ export async function openPrCommand(
         runCommandArgs(
           "git",
           ["add", "-u", "--", ...stagePlan.updateFiles.map(gitPathspec)],
-          git.root,
+          gitRoot,
         ),
       );
     }
@@ -128,12 +109,12 @@ export async function openPrCommand(
       runCommandArgs(
         "git",
         ["commit", "-m", title, "--", ...stagePlan.commitFiles.map(gitPathspec)],
-        git.root,
+        gitRoot,
       ),
     );
     const commit = await checkedRun(
       "git rev-parse",
-      runCommandArgs("git", ["rev-parse", "HEAD"], git.root),
+      runCommandArgs("git", ["rev-parse", "HEAD"], gitRoot),
     );
     commitSha = commit.stdout.trim();
     await writePatchPrGitState(loaded.paths, patch, {
@@ -148,14 +129,14 @@ export async function openPrCommand(
     : ["push", "-u", "origin", branch];
   await checkedRun(
     "git push",
-    runCommandArgs("git", pushArgs, git.root, undefined, {
+    runCommandArgs("git", pushArgs, gitRoot, undefined, {
       timeoutMs: gitPushTimeoutMs(),
     }),
   );
   const ghArgs = prCreateArgs(base, branch, title, draft);
   const gh = await checkedRun(
     "gh pr create",
-    runCommandArgs(githubCli(), ghArgs, git.root, body, {
+    runCommandArgs(githubCli(), ghArgs, gitRoot, body, {
       timeoutMs: ghPrCreateTimeoutMs(),
     }),
   );
@@ -327,7 +308,6 @@ function plannedPrCommands(
   branch: string,
   base: string | null,
   title: string,
-  gitFiles: string[],
   draft: boolean,
   branchExists: boolean,
   stagePlan: PatchStagePlan | null,
@@ -335,9 +315,10 @@ function plannedPrCommands(
   const commands: string[] = [];
   if (patch.git.commitSha === null) {
     const patchBaseSha = assertDefined(patch.git.baseSha, "missing patch base");
-    const commitFiles = stagePlan?.commitFiles ?? gitFiles;
-    const addFiles = stagePlan?.addFiles ?? gitFiles;
-    const updateFiles = stagePlan?.updateFiles ?? [];
+    const { commitFiles, addFiles, updateFiles } = assertDefined(
+      stagePlan,
+      "missing patch staging plan",
+    );
     commands.push(
       branchExists
         ? `git switch ${shellArg(branch)}`
@@ -377,15 +358,11 @@ function prCreateArgs(
 }
 
 async function assertPatchWorktree(
-  patch: PatchAttempt,
   gitRoot: string,
   stateDir: string,
   gitFiles: string[],
   force: boolean,
 ): Promise<{ commitFiles: string[]; stagedOnlyFiles: string[] }> {
-  if (patch.git.commitSha !== null) {
-    return { commitFiles: gitFiles, stagedOnlyFiles: [] };
-  }
   const status = await checkedRun(
     "git status",
     runCommandArgs(
@@ -576,9 +553,4 @@ async function existingGitFiles(root: string, files: string[]): Promise<string[]
 
 function normalizeDarwinPrivateVar(path: string): string {
   return normalizePath(path).replace(/^\/private\/var\//u, "/var/");
-}
-
-function stringFlag(flags: Record<string, string | boolean>, name: string): string | undefined {
-  const value = flags[name];
-  return typeof value === "string" ? value : undefined;
 }

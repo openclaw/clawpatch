@@ -16,49 +16,33 @@ export type RegistryVerdict =
 export type PackageSpec = { name: string; version: string };
 
 export type RegistryVerifierOptions = {
-  /**
-   * Per-instance cache of `(name, version) → verdict`. Stores in-flight
-   * promises so concurrent verifications of the same spec deduplicate
-   * onto a single network request (no thundering herd when `--jobs N`
-   * has multiple feature reviews citing the same package). Provide a
-   * shared `Map` to extend the cache across runs.
-   */
+  // Share in-flight requests across concurrent feature reviews.
   cache?: Map<string, Promise<RegistryVerdict>>;
-  /** Override `globalThis.fetch` (testing, custom transport). */
   fetchImpl?: typeof fetch;
-  /** Wall-clock timeout per request. Default 5s. */
   timeoutMs?: number;
-  /** Override registry base URL. Default `https://registry.npmjs.org`. */
   registryBase?: string;
-  /**
-   * Optional caller-supplied AbortSignal (e.g. wired to user Ctrl-C).
-   * Combined with the per-request timeout signal so either source can
-   * cancel. Aborted requests resolve to `kind: "unknown"`.
-   */
   signal?: AbortSignal;
 };
 
-/**
- * Returns true only for a narrow direct package-publication claim. The
- * verifier intentionally prefers false negatives over dropping a finding
- * whose wider title may describe documentation, lockfile, cache, or private
- * registry behavior.
- */
 export function findingClaimsNonexistence(title: string): boolean {
+  return publicationClaim(title) !== null;
+}
+
+function publicationClaim(title: string): PackageSpec | null {
   const specs = extractPackageSpecs(title);
-  if (specs.length !== 1) {
-    return false;
-  }
-  const firstSpec = specs[0]!;
+  const firstSpec = specs[0];
+  if (!firstSpec || specs.length !== 1) return null;
   const specText = `${firstSpec.name}@${firstSpec.version}`;
   const trimmed = title.trimStart();
   const specIndex = trimmed.indexOf(specText);
-  const prefix = specIndex < 0 ? "" : trimmed.slice(0, specIndex).trim();
-  if (specIndex < 0 || !/^(?:package|pinned|dependency|version)?$/iu.test(prefix)) {
-    return false;
+  if (
+    specIndex < 0 ||
+    !/^(?:package|pinned|dependency|version)?$/iu.test(trimmed.slice(0, specIndex).trim())
+  ) {
+    return null;
   }
   const claim = trimmed.slice(specIndex + specText.length);
-  return (
+  const directClaim =
     /^\s+(?:is\s+)?(?:unpublished|not published|not a published version|non[- ]?existent|does ?n'?t exist|does not exist)\s+(?:on|in)\s+(?:public\s+)?npm\s*[.!?]?$/iu.test(
       claim,
     ) ||
@@ -67,19 +51,10 @@ export function findingClaimsNonexistence(title: string): boolean {
     ) ||
     /^\s+(?:has\s+)?(?:ETARGET|no matching version)(?:\s+(?:error|response))?\s+(?:on|from)\s+(?:public\s+)?npm\s*[.!?]?$/iu.test(
       claim,
-    )
-  );
+    );
+  return directClaim ? firstSpec : null;
 }
 
-/**
- * Extract candidate `pkg@version` specs from the union of a finding's
- * narrative fields. Returns deduplicated specs in document order.
- *
- * The extractor is conservative: it only matches tokens that look like
- * complete semver-shaped specs. Loose phrasing like "mongodb 7" or
- * "version 7.0" is not extracted — verification of an under-specified
- * claim could not be reliable.
- */
 export function extractPackageSpecs(text: string): PackageSpec[] {
   const seen = new Set<string>();
   const specs: PackageSpec[] = [];
@@ -96,51 +71,21 @@ export function extractPackageSpecs(text: string): PackageSpec[] {
   return specs;
 }
 
-/**
- * Resolve a single `(name, version)` spec against the npm registry.
- * Uses the per-version document endpoint (`/{name}/{version}`) to avoid
- * downloading the full packument when only an existence check is needed.
- *
- * The endpoint contract:
- *   200 with JSON body whose `name` AND `version` match → published
- *   404                                                  → not published
- *   anything else / transport failure / redirect / mismatched body → unknown
- *
- * Defensive against intercepting proxies and misconfigured mirrors:
- *   - `redirect: "error"` so a 302 to an SSO gate becomes "unknown",
- *     not a successful drop;
- *   - response Content-Type must contain `application/json`;
- *   - response body capped at 1 MiB to prevent hostile mirrors from
- *     exhausting memory inside the timeout window;
- *   - both `name` and `version` of the response body must match the
- *     requested spec (a mirror that returns `{version:"X"}` for any
- *     path is otherwise indistinguishable from a real publish).
- */
 export async function verifyPackageSpec(
   spec: PackageSpec,
   options: RegistryVerifierOptions = {},
 ): Promise<RegistryVerdict> {
   const cache = options.cache;
   const cacheKey = `${spec.name}@${spec.version}`;
-  if (cache) {
-    const inflight = cache.get(cacheKey);
-    if (inflight) {
-      return inflight;
-    }
-  }
-  // Wrap rejections defensively: every code path in `resolveVerdict`
-  // already returns a verdict, but a future refactor or a rogue
-  // `fetchImpl` that throws a non-Error (e.g. a Symbol or null) would
-  // otherwise poison the cache with a permanently-rejected promise.
+  const inflight = cache?.get(cacheKey);
+  if (inflight) return inflight;
   const verdictPromise = resolveVerdict(spec, options).catch((error: unknown): RegistryVerdict =>
     unknownVerdict(
       spec,
       error instanceof Error ? `${error.name}: ${error.message}` : String(error),
     ),
   );
-  if (cache) {
-    cache.set(cacheKey, verdictPromise);
-  }
+  cache?.set(cacheKey, verdictPromise);
   return verdictPromise;
 }
 
@@ -189,13 +134,7 @@ async function resolveVerdict(
       );
     }
     const body = safeJsonParse(text);
-    if (
-      body &&
-      typeof body["version"] === "string" &&
-      body["version"] === spec.version &&
-      typeof body["name"] === "string" &&
-      body["name"] === spec.name
-    ) {
+    if (body?.["version"] === spec.version && body["name"] === spec.name) {
       return { kind: "verified-published", name: spec.name, version: spec.version };
     }
     return unknownVerdict(
@@ -232,19 +171,6 @@ function safeJsonParse(text: string): Record<string, unknown> | null {
   }
 }
 
-/**
- * Read the response body up to `cap` bytes; return null if the limit is
- * exceeded. Uses the underlying ReadableStream so a hostile slow-trickle
- * body trips the cap before it trips the wall-clock timeout, and the
- * stream is cancelled (closing the underlying connection) instead of
- * being released-and-drained.
- *
- * When the response has no readable body (some 204/304 paths, or
- * runtime quirks) we cannot enforce the cap by streaming. If the
- * `Content-Length` header is missing in that case, we conservatively
- * report cap-exceeded rather than calling `response.text()` (which has
- * no upper bound).
- */
 async function readCappedText(response: Response, cap: number): Promise<string | null> {
   const headerLength = response.headers.get("content-length");
   const contentLength = headerLength === null ? null : Number(headerLength);
@@ -276,9 +202,7 @@ async function readCappedText(response: Response, cap: number): Promise<string |
     }
   } finally {
     if (exceeded) {
-      // Cancel propagates upstream and closes the underlying connection
-      // so a slow-trickle body doesn't keep transferring after we bail.
-      // releaseLock on its own only detaches the reader.
+      // Releasing the reader alone leaves the upstream transfer running.
       await reader.cancel("body cap exceeded").catch(() => undefined);
     } else {
       reader.releaseLock();
@@ -301,14 +225,10 @@ export async function evaluateFindingForDrop(
   finding: { title: string; reasoning: string; recommendation: string },
   options: RegistryVerifierOptions = {},
 ): Promise<{ dropReason: string; spec: PackageSpec } | null> {
-  if (!findingClaimsNonexistence(finding.title) || !findingClaimsNonexistence(finding.reasoning)) {
-    return null;
-  }
-  const spec = extractPackageSpecs(finding.title)[0]!;
-  const reasoningSpec = extractPackageSpecs(finding.reasoning)[0]!;
-  if (reasoningSpec.name !== spec.name || reasoningSpec.version !== spec.version) {
-    return null;
-  }
+  const spec = publicationClaim(finding.title);
+  if (!spec) return null;
+  const reasoning = publicationClaim(finding.reasoning);
+  if (reasoning?.name !== spec.name || reasoning.version !== spec.version) return null;
   const verdict = await verifyPackageSpec(spec, options);
   if (verdict.kind !== "verified-published") {
     return null;

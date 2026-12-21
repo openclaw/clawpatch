@@ -2556,35 +2556,12 @@ describe("workflow", () => {
 
   it("allows fix dry-run when only the default state dir is dirty", async () => {
     const root = await fixtureRoot("clawpatch-state-dirty-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root);
     const fixed = await fixCommand(context, { finding, dryRun: true });
     const patches = await readPatchAttempts(statePaths(join(root, ".clawpatch")));
 
     expect(fixed).toMatchObject({ dryRun: true });
     expect(patches).toEqual([]);
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("retires stale features when seeds disappear", async () => {
@@ -2901,36 +2878,13 @@ describe("workflow", () => {
 
   it("filters state files from successful fix results", async () => {
     const root = await fixtureRoot("clawpatch-filter-state-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root);
     const fixed = await fixCommand(context, { finding });
     const patches = await readPatchAttempts(statePaths(join(root, ".clawpatch")));
 
     expect(fixed).toMatchObject({ status: "applied", filesChanged: 0 });
     expect(patches[0]?.filesChanged).toEqual([]);
     await expect(access(join(root, "SHOULD_NOT_RUN_PROVIDER_COMMANDS"))).rejects.toThrow();
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("includes feature-specific validation in fix dry-run output", async () => {
@@ -3322,29 +3276,7 @@ describe("workflow", () => {
 
   it("fails fix when feature-specific validation fails", async () => {
     const root = await fixtureRoot("clawpatch-feature-validation-fail-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root);
     const paths = statePaths(join(root, ".clawpatch"));
     const feature = (await readFeatures(paths))[0];
     const featureCommand = 'node -e "process.exit(7)"';
@@ -3353,6 +3285,7 @@ describe("workflow", () => {
       tests: [{ path: "src/index.test.ts", command: featureCommand }],
     });
     await expect(fixCommand(context, { finding })).rejects.toMatchObject({
+      code: "validation-failed",
       exitCode: 6,
     });
     const [patches, updatedFinding] = await Promise.all([
@@ -3367,41 +3300,14 @@ describe("workflow", () => {
       exitCode: 7,
     });
     expect(updatedFinding?.status).toBe("open");
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("deduplicates feature-specific and configured fix validation commands", async () => {
     const root = await fixtureRoot("clawpatch-feature-validation-dedupe-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({
-        name: "buggy",
-        bin: { buggy: "src/index.ts" },
-        scripts: {
-          format: 'node -e "process.exit(0)"',
-          test: 'node -e "process.exit(0)"',
-        },
-      }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root, {
+      format: 'node -e "process.exit(0)"',
+      test: 'node -e "process.exit(0)"',
+    });
     const paths = statePaths(join(root, ".clawpatch"));
     const feature = (await readFeatures(paths))[0];
     const featureCommand = 'node -e "process.exit(0)"';
@@ -3422,7 +3328,6 @@ describe("workflow", () => {
       featureCommand,
       "npm run test",
     ]);
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("blocks fix when git cleanliness cannot be verified", async () => {
@@ -3461,40 +3366,14 @@ describe("workflow", () => {
 
   it("fails fix when configured validation fails", async () => {
     const root = await fixtureRoot("clawpatch-validation-fail-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({
-        name: "buggy",
-        bin: { buggy: "src/index.ts" },
-        scripts: { test: "exit 1" },
-      }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root, { test: "exit 1" });
     await expect(fixCommand(context, { finding })).rejects.toMatchObject({
+      code: "validation-failed",
       exitCode: 6,
     });
     const patches = await readPatchAttempts(statePaths(join(root, ".clawpatch")));
 
     expect(patches[0]?.status).toBe("failed");
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("marks review runs failed on lock conflicts", async () => {
@@ -5145,29 +5024,7 @@ describe("workflow", () => {
 
   it("persists failed patch attempts when provider fix throws", async () => {
     const root = await fixtureRoot("clawpatch-fix-fail-");
-    await runCommand(
-      "git init -q && git config user.email test@example.com && git config user.name Test",
-      root,
-    );
-    await writeFixture(
-      root,
-      "package.json",
-      JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
-    );
-    await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
-    await runCommand(
-      "git add package.json src/index.ts && git -c commit.gpgsign=false commit -q -m init",
-      root,
-    );
-    process.env["CLAWPATCH_PROVIDER"] = "mock";
-    const context = await makeContext(testOptions(root));
-
-    await initCommand(context, {});
-    await mapCommand(context);
-    const reviewed = (await reviewCommand(context, { limit: "1" })) as {
-      next: string;
-    };
-    const finding = reviewed.next.split(" ").at(-1) ?? "";
+    const { context, finding } = await gitFixFixture(root);
     await expect(fixCommand(context, { finding, provider: "mock-fail" })).rejects.toThrow(
       "mock fix failure",
     );
@@ -5177,7 +5034,6 @@ describe("workflow", () => {
 
     expect(patches[0]?.status).toBe("failed");
     expect(findings[0]?.linkedPatchAttemptIds).toContain(patches[0]?.patchAttemptId);
-    delete process.env["CLAWPATCH_PROVIDER"];
   });
 
   it("records partial edits when a provider fails after writing source", async () => {
@@ -5206,8 +5062,16 @@ describe("workflow", () => {
   });
 });
 
+async function gitFixFixture(root: string, scripts?: Record<string, string>) {
+  await initGit(root);
+  return reviewedFixFixture(root, true, scripts);
+}
+
 async function nonGitFixFixture() {
-  const root = await fixtureRoot("clawpatch-non-git-fix-");
+  return reviewedFixFixture(await fixtureRoot("clawpatch-non-git-fix-"), false);
+}
+
+async function reviewedFixFixture(root: string, commit: boolean, scripts?: Record<string, string>) {
   vi.stubEnv("CLAWPATCH_PROVIDER", "mock");
   onTestFinished(() => {
     vi.unstubAllEnvs();
@@ -5215,9 +5079,11 @@ async function nonGitFixFixture() {
   await writeFixture(
     root,
     "package.json",
-    JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" } }),
+    JSON.stringify({ name: "buggy", bin: { buggy: "src/index.ts" }, scripts }),
   );
   await writeFixture(root, "src/index.ts", "export const value = 'TODO_BUG';\n");
+  if (commit)
+    await checkCommand(root, "git add package.json src/index.ts && git commit -q -m init");
   const context = await makeContext(testOptions(root));
 
   await initCommand(context, {});

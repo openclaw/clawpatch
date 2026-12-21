@@ -43,14 +43,6 @@ export async function initCommand(
   const paths = statePaths(stateDir);
   await ensureStateDirs(paths);
   const project = await detectProject(context.root);
-  const detectedConfig = {
-    ...config,
-    provider: {
-      ...config.provider,
-      codexConfig: {},
-    },
-    commands: project.detected.commands,
-  };
   const previous = await readProject(paths);
   if (previous !== null && flags["force"] !== true) {
     throw new ClawpatchError("project already initialized; use --force", 2, "already-initialized");
@@ -59,9 +51,14 @@ export async function initCommand(
     ...project,
     createdAt: previous?.createdAt ?? project.createdAt,
   });
-  if (previous === null || flags["force"] === true) {
-    await writeJson(paths.config, detectedConfig);
-  }
+  await writeJson(paths.config, {
+    ...config,
+    provider: {
+      ...config.provider,
+      codexConfig: {},
+    },
+    commands: project.detected.commands,
+  });
   return {
     created: previous === null,
     project,
@@ -118,39 +115,24 @@ export async function mapCommand(
     linkHttp === undefined
       ? {}
       : { http: await findHttpRelations(loaded.root, result.features, linkHttp, filters) };
-  const activeFeatureIds = new Set(result.features.map((feature) => feature.featureId));
-  if (flags["dryRun"] === true) {
-    emitProgress(context, "map", "done", {
+  const dryRun = flags["dryRun"] === true;
+  if (!dryRun) {
+    const activeFeatureIds = new Set(result.features.map((feature) => feature.featureId));
+    emitProgress(context, "map", "write-start", {
       features: result.features.length,
-      usedAgent: result.decision.usedAgent,
-      elapsed: `${Math.round((Date.now() - started) / 1000)}s`,
     });
-    return {
-      ...http,
-      dryRun: true,
-      features: result.features.length,
-      new: result.created,
-      changed: result.changed,
-      stale: result.stale,
-      source: result.decision.source,
-      usedAgent: result.decision.usedAgent,
-      reason: result.decision.reason,
-    };
-  }
-  emitProgress(context, "map", "write-start", {
-    features: result.features.length,
-  });
-  for (const feature of result.features) {
-    await writeFeature(loaded.paths, feature);
-  }
-  for (const feature of existing) {
-    if (!activeFeatureIds.has(feature.featureId)) {
-      await writeFeature(loaded.paths, {
-        ...feature,
-        status: "skipped",
-        lock: null,
-        updatedAt: nowIso(),
-      });
+    for (const feature of result.features) {
+      await writeFeature(loaded.paths, feature);
+    }
+    for (const feature of existing) {
+      if (!activeFeatureIds.has(feature.featureId)) {
+        await writeFeature(loaded.paths, {
+          ...feature,
+          status: "skipped",
+          lock: null,
+          updatedAt: nowIso(),
+        });
+      }
     }
   }
   emitProgress(context, "map", "done", {
@@ -160,6 +142,7 @@ export async function mapCommand(
   });
   return {
     ...http,
+    ...(dryRun ? { dryRun: true } : {}),
     features: result.features.length,
     new: result.created,
     changed: result.changed,
@@ -167,7 +150,7 @@ export async function mapCommand(
     source: result.decision.source,
     usedAgent: result.decision.usedAgent,
     reason: result.decision.reason,
-    next: "clawpatch review --limit 3",
+    ...(dryRun ? {} : { next: "clawpatch review --limit 3" }),
   };
 }
 
