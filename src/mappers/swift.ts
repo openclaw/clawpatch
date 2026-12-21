@@ -281,7 +281,7 @@ function targetEntries(manifest: string, kind: string): SwiftTargetEntry[] {
       continue;
     }
     const openIndex = uncommentedManifest.indexOf("(", match.index);
-    const closeIndex = matchingParenEnd(uncommentedManifest, openIndex);
+    const closeIndex = matchingSwiftDelimiter(uncommentedManifest, openIndex);
     if (closeIndex === -1) {
       continue;
     }
@@ -316,16 +316,8 @@ function targetEntries(manifest: string, kind: string): SwiftTargetEntry[] {
 }
 
 function swiftTargetDependencies(block: string): string[] {
-  const dependencyLabel = /dependencies:\s*\[/u.exec(block);
-  if (dependencyLabel?.index === undefined) {
-    return [];
-  }
-  const openIndex = block.indexOf("[", dependencyLabel.index);
-  const closeIndex = matchingBracketEnd(block, openIndex);
-  if (closeIndex === -1) {
-    return [];
-  }
-  const dependencyBlock = block.slice(openIndex + 1, closeIndex);
+  const dependencyBlock = swiftArrayContents(block, "dependencies");
+  if (dependencyBlock === null) return [];
   const dependencies = new Set<string>();
   for (const match of dependencyBlock.matchAll(/(?:^|,)\s*"([^"]+)"/gu)) {
     if (match[1] !== undefined) {
@@ -340,23 +332,31 @@ function swiftTargetDependencies(block: string): string[] {
   return [...dependencies];
 }
 
-function swiftStringArray(block: string, label: string): string[] {
+function swiftArrayContents(block: string, label: string): string | null {
   const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const arrayLabel = new RegExp(`${escapedLabel}:\\s*\\[`, "u").exec(block);
   if (arrayLabel?.index === undefined) {
-    return [];
+    return null;
   }
   const openIndex = block.indexOf("[", arrayLabel.index);
-  const closeIndex = matchingBracketEnd(block, openIndex);
+  const closeIndex = matchingSwiftDelimiter(block, openIndex);
   if (closeIndex === -1) {
-    return [];
+    return null;
   }
-  return [...block.slice(openIndex + 1, closeIndex).matchAll(/"([^"]+)"/gu)].flatMap((match) =>
+  return block.slice(openIndex + 1, closeIndex);
+}
+
+function swiftStringArray(block: string, label: string): string[] {
+  const contents = swiftArrayContents(block, label);
+  if (contents === null) return [];
+  return [...contents.matchAll(/"([^"]+)"/gu)].flatMap((match) =>
     match[1] === undefined ? [] : [match[1]],
   );
 }
 
-function matchingBracketEnd(source: string, openIndex: number): number {
+function matchingSwiftDelimiter(source: string, openIndex: number): number {
+  const open = source[openIndex];
+  const close = open === "[" ? "]" : ")";
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -374,39 +374,9 @@ function matchingBracketEnd(source: string, openIndex: number): number {
     }
     if (char === '"') {
       inString = true;
-    } else if (char === "[") {
+    } else if (char === open) {
       depth += 1;
-    } else if (char === "]") {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
-  }
-  return -1;
-}
-
-function matchingParenEnd(source: string, openIndex: number): number {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let index = openIndex; index < source.length; index += 1) {
-    const char = source[index];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === "\\") {
-        escaped = true;
-      } else if (char === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (char === '"') {
-      inString = true;
-    } else if (char === "(") {
-      depth += 1;
-    } else if (char === ")") {
+    } else if (char === close) {
       depth -= 1;
       if (depth === 0) {
         return index;

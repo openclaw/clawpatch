@@ -500,9 +500,10 @@ function routeDeclarations(source: string, routeTagNames: ReadonlySet<string>): 
     if (tag === null) {
       continue;
     }
-    const declaredPath = topLevelPropValue(tag.props, "path") ?? undefined;
-    const hasPathProp = topLevelPropExists(tag.props, "path");
-    const indexProp = topLevelPropValue(tag.props, "index");
+    const pathProp = topLevelPropStart(tag.props, "path");
+    const hasPathProp = pathProp !== undefined;
+    const declaredPath = readTopLevelPropValue(tag.props, pathProp) ?? undefined;
+    const indexProp = readTopLevelPropValue(tag.props, topLevelPropStart(tag.props, "index"));
     const isIndexRoute = indexProp === null || indexProp === "true";
     const parentPath = pathStack.length === 0 ? "" : (pathStack[pathStack.length - 1] ?? null);
     const path = reactRoutePath(parentPath, declaredPath, hasPathProp, isIndexRoute);
@@ -628,18 +629,8 @@ function jsxOpeningTagNames(source: string): string[] {
   return names;
 }
 
-function topLevelPropValue(props: string, name: string): string | null | undefined {
-  return readTopLevelProp(props, name)?.value;
-}
-
-function topLevelPropExists(props: string, name: string): boolean {
-  return readTopLevelProp(props, name) !== undefined;
-}
-
-function readTopLevelProp(
-  props: string,
-  name: string,
-): { value: string | null | undefined } | undefined {
+// Undefined means absent, null means a bare JSX attribute.
+function topLevelPropStart(props: string, name: string): number | null | undefined {
   let braceDepth = 0;
   let quote: string | null = null;
   let escaped = false;
@@ -668,7 +659,18 @@ function readTopLevelProp(
       continue;
     }
     if (braceDepth === 0 && propNameMatchesAt(props, name, index)) {
-      return { value: readTopLevelPropValue(props, index + name.length) };
+      let cursor = index + name.length;
+      while (/\s/u.test(props[cursor] ?? "")) {
+        cursor += 1;
+      }
+      if (props[cursor] !== "=") {
+        return null;
+      }
+      cursor += 1;
+      while (/\s/u.test(props[cursor] ?? "")) {
+        cursor += 1;
+      }
+      return cursor;
     }
   }
   return undefined;
@@ -682,18 +684,11 @@ function propNameMatchesAt(source: string, name: string, index: number): boolean
   );
 }
 
-function readTopLevelPropValue(props: string, index: number): string | null | undefined {
-  let cursor = index;
-  while (/\s/u.test(props[cursor] ?? "")) {
-    cursor += 1;
-  }
-  if (props[cursor] !== "=") {
-    return null;
-  }
-  cursor += 1;
-  while (/\s/u.test(props[cursor] ?? "")) {
-    cursor += 1;
-  }
+function readTopLevelPropValue(
+  props: string,
+  cursor: number | null | undefined,
+): string | null | undefined {
+  if (typeof cursor !== "number") return cursor;
   const quote = props[cursor];
   if (quote === '"' || quote === "'") {
     const end = props.indexOf(quote, cursor + 1);
@@ -715,10 +710,9 @@ function readTopLevelPropValue(props: string, index: number): string | null | un
 }
 
 function readJsxExpressionProp(props: string, propName: string): string | undefined {
-  const start = topLevelExpressionPropStart(props, propName);
-  if (start === undefined) {
-    return undefined;
-  }
+  const cursor = topLevelPropStart(props, propName);
+  if (typeof cursor !== "number" || props[cursor] !== "{") return undefined;
+  const start = cursor + 1;
   let depth = 1;
   let quote: string | null = null;
   let escaped = false;
@@ -744,53 +738,6 @@ function readJsxExpressionProp(props: string, propName: string): string | undefi
         return props.slice(start, index);
       }
     }
-  }
-  return undefined;
-}
-
-function topLevelExpressionPropStart(props: string, name: string): number | undefined {
-  let braceDepth = 0;
-  let quote: string | null = null;
-  let escaped = false;
-  for (let index = 0; index < props.length; index += 1) {
-    const char = props[index];
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === "\\") {
-        escaped = true;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      continue;
-    }
-    if (char === "{") {
-      braceDepth += 1;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (braceDepth !== 0 || !propNameMatchesAt(props, name, index)) {
-      continue;
-    }
-    let cursor = index + name.length;
-    while (/\s/u.test(props[cursor] ?? "")) {
-      cursor += 1;
-    }
-    if (props[cursor] !== "=") {
-      return undefined;
-    }
-    cursor += 1;
-    while (/\s/u.test(props[cursor] ?? "")) {
-      cursor += 1;
-    }
-    return props[cursor] === "{" ? cursor + 1 : undefined;
   }
   return undefined;
 }

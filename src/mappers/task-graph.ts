@@ -1,7 +1,5 @@
 import type { NodeProjectInfo } from "./projects.js";
 
-export type WorkspaceTaskName = "build" | "test" | "lint" | "typecheck" | "format" | string;
-
 export type WorkspaceTaskMetadata = {
   dependsOn: string[];
   outputs: string[];
@@ -10,10 +8,10 @@ export type WorkspaceTaskMetadata = {
   persistent: boolean;
 };
 
-export type WorkspaceTaskCommand = {
+type WorkspaceTaskCommand = {
   projectRoot: string;
   projectName: string;
-  task: WorkspaceTaskName;
+  task: string;
   command: string | null;
   metadata: WorkspaceTaskMetadata;
 };

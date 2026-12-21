@@ -1025,7 +1025,7 @@ function djangoUrlpatternsBodies(source: string): string[] {
     if (source[valueIndex] !== "[") {
       continue;
     }
-    const end = matchingPythonBracketEnd(source, valueIndex);
+    const end = matchingPythonDelimiter(source, valueIndex);
     if (end !== null) {
       bodies.push(source.slice(valueIndex + 1, end));
     }
@@ -1087,7 +1087,9 @@ function nextPythonValueIndex(source: string, index: number): number {
   return current;
 }
 
-function matchingPythonBracketEnd(source: string, start: number): number | null {
+function matchingPythonDelimiter(source: string, start: number): number | null {
+  const open = source[start];
+  const close = open === "[" ? "]" : ")";
   let depth = 0;
   for (let index = start; index < source.length; index += 1) {
     const char = source[index];
@@ -1103,11 +1105,11 @@ function matchingPythonBracketEnd(source: string, start: number): number | null 
       index = pythonCommentEnd(source, index);
       continue;
     }
-    if (char === "[") {
+    if (char === open) {
       depth += 1;
       continue;
     }
-    if (char === "]") {
+    if (char === close) {
       depth -= 1;
       if (depth === 0) {
         return index;
@@ -1173,7 +1175,7 @@ function djangoRouteCallAt(source: string, index: number): { source: string; end
   if (source[parenIndex] !== "(") {
     return null;
   }
-  const end = matchingPythonParenEnd(source, parenIndex);
+  const end = matchingPythonDelimiter(source, parenIndex);
   return end === null ? null : { source: source.slice(index, end + 1), end };
 }
 
@@ -1189,36 +1191,6 @@ function djangoRouteHelperAt(source: string, index: number): string | null {
     const next = source[index + helper.length];
     if (next === "(" || next === " " || next === "\t") {
       return helper;
-    }
-  }
-  return null;
-}
-
-function matchingPythonParenEnd(source: string, start: number): number | null {
-  let depth = 0;
-  for (let index = start; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === undefined) {
-      break;
-    }
-    const stringEnd = pythonStringEnd(source, index);
-    if (stringEnd !== null) {
-      index = stringEnd;
-      continue;
-    }
-    if (char === "#") {
-      index = pythonCommentEnd(source, index);
-      continue;
-    }
-    if (char === "(") {
-      depth += 1;
-      continue;
-    }
-    if (char === ")") {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
     }
   }
   return null;

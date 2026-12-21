@@ -389,7 +389,7 @@ function splitJavaTypeList(raw: string): string[] {
   return parts;
 }
 
-function stripGenericParameters(raw: string): string {
+export function stripGenericParameters(raw: string): string {
   let depth = 0;
   let result = "";
   for (const char of raw) {
