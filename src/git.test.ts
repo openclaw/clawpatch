@@ -70,6 +70,18 @@ describe("Git machine output", () => {
     },
   );
 
+  it("accepts build metadata and reflog revisions", async () => {
+    const root = await gitFixture();
+    await writeFile(join(root, "next.txt"), "next\n", "utf8");
+    await git(root, ["add", "next.txt"]);
+    await git(root, ["commit", "-qm", "next"]);
+    await git(root, ["branch", "v1.0+build", "HEAD~1"]);
+
+    for (const ref of ["v1.0+build", "HEAD@{1}"]) {
+      expect(await changedFilesSince(root, ref)).toEqual(new Set(["next.txt"]));
+    }
+  });
+
   it("rejects option-like refs before invoking Git", async () => {
     await expect(changedFilesSince("/missing", "--output=/tmp/leak")).rejects.toMatchObject({
       code: "invalid-input",
@@ -83,6 +95,8 @@ async function gitFixture(): Promise<string> {
   await git(root, ["init", "-q"]);
   await git(root, ["config", "user.email", "test@example.com"]);
   await git(root, ["config", "user.name", "Test"]);
+  await git(root, ["config", "commit.gpgSign", "false"]);
+  await git(root, ["config", "core.logAllRefUpdates", "true"]);
   await writeFile(join(root, "base.txt"), "base\n", "utf8");
   await git(root, ["add", "base.txt"]);
   await git(root, ["commit", "-qm", "base"]);

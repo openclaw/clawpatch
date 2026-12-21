@@ -1,3 +1,5 @@
+import { ClawpatchError } from "../errors.js";
+
 export function parsePnpmWorkspace(source: string): string[] {
   const patterns: string[] = [];
   let inPackages = false;
@@ -17,8 +19,8 @@ export function parsePnpmWorkspace(source: string): string[] {
   return patterns;
 }
 
-export function isExcludedWorkspace(packageRoot: string, excludes: string[]): boolean {
-  return excludes.some((pattern) => workspacePatternMatches(pattern, packageRoot));
+export function matchesWorkspacePatterns(packageRoot: string, patterns: string[]): boolean {
+  return patterns.some((pattern) => workspacePatternMatches(pattern, packageRoot));
 }
 
 function workspacePatternMatches(pattern: string, packageRoot: string): boolean {
@@ -57,4 +59,56 @@ export function hasWorkspaceGlob(pattern: string): boolean {
 export function globSegmentRegExp(segment: string): RegExp {
   const escaped = segment.replace(/[.+^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`^${escaped.replace(/\*/gu, "[^/]*").replace(/\?/gu, "[^/]")}$`, "u");
+}
+
+const maxWorkspacePatterns = 1024;
+const maxPatternLength = 4096;
+
+export function expandWorkspaceBraces(pattern: string): string[] {
+  if (!pattern.includes("{") || !pattern.includes(",")) {
+    return [pattern];
+  }
+  if (pattern.length > maxPatternLength) {
+    throw new ClawpatchError("workspace brace pattern is too long", 2, "invalid-input");
+  }
+  const pending = [pattern];
+  const expanded: string[] = [];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    const group = braceGroup(current);
+    if (group === null) {
+      expanded.push(current);
+      continue;
+    }
+    const { start, end, commas } = group;
+    if (expanded.length + pending.length + commas.length + 1 > maxWorkspacePatterns) {
+      throw new ClawpatchError("too many workspace brace alternatives", 2, "invalid-input");
+    }
+    let right = end;
+    for (const left of [start, ...commas].toReversed()) {
+      const option = current.slice(left + 1, right);
+      pending.push(current.slice(0, start) + option + current.slice(end + 1));
+      right = left;
+    }
+  }
+  return [...new Set(expanded)];
+}
+
+function braceGroup(pattern: string) {
+  const groups: { start: number; commas: number[] }[] = [];
+  let match = null;
+  for (let index = 0; index < pattern.length; index++) {
+    if (pattern[index] === "{") {
+      groups.push({ start: index, commas: [] });
+    } else if (pattern[index] === ",") {
+      groups.at(-1)?.commas.push(index);
+    } else if (pattern[index] === "}") {
+      const group = groups.pop();
+      if (group === undefined) continue;
+      if (group.commas.length > 0) {
+        match = { ...group, end: index };
+      }
+      if (groups.length === 0 && match !== null) break;
+    }
+  }
+  return match;
 }

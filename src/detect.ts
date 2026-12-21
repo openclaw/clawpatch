@@ -20,6 +20,7 @@ import { shellQuotePath } from "./shell.js";
 import { ProjectRecord, ProjectCommands } from "./types.js";
 
 type PackageJson = {
+  packageManager?: unknown;
   name?: unknown;
   scripts?: unknown;
   dependencies?: unknown;
@@ -49,7 +50,7 @@ export async function detectProject(root: string): Promise<ProjectRecord> {
   const git = await discoverGit(root);
   const pkg = await readPackageJson(root);
   const composer = await readComposerJson(root);
-  const packageManagers = await detectPackageManagers(root);
+  const packageManagers = await detectPackageManagers(root, pkg);
   const frameworks = await detectFrameworks(root, pkg, composer);
   const languages = await detectLanguages(root);
   const commands = await detectCommands(root, pkg, composer, languages, packageManagers);
@@ -293,8 +294,15 @@ function packageRunCommand(packageManager: string, script: string): string {
   return `npm run ${script}`;
 }
 
-async function detectPackageManagers(root: string): Promise<string[]> {
-  const found: string[] = [];
+export function declaredNodePackageManager(pkg: PackageJson | null): string | undefined {
+  return typeof pkg?.packageManager === "string"
+    ? /^(npm|pnpm|yarn|bun)@.+/u.exec(pkg.packageManager)?.[1]
+    : undefined;
+}
+
+async function detectPackageManagers(root: string, pkg: PackageJson | null): Promise<string[]> {
+  const declared = declaredNodePackageManager(pkg);
+  const found = declared === undefined ? [] : [declared];
   const nodeChecks: Array<[string, string]> = [
     ["pnpm", "pnpm-lock.yaml"],
     ["npm", "package-lock.json"],

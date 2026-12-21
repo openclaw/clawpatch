@@ -1,9 +1,4 @@
-import {
-  parsePnpmWorkspace,
-  isExcludedWorkspace,
-  hasWorkspaceGlob,
-  globSegmentRegExp,
-} from "./workspace-patterns.js";
+import { hasWorkspaceGlob, globSegmentRegExp } from "./workspace-patterns.js";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { pathExists } from "../fs.js";
@@ -18,6 +13,7 @@ import {
   walk,
 } from "./shared.js";
 import {
+  declaredWorkspacePatterns,
   detectNodePackageManager,
   packageHasDependency,
   projectTargetCommand,
@@ -235,7 +231,7 @@ async function discoverReactPackages(
 ): Promise<ReactPackage[]> {
   const packages: ReactPackage[] = [];
   const rootPackageManager = await detectNodePackageManager(root);
-  for (const packageJsonPath of await packageJsonPaths(root)) {
+  for (const packageJsonPath of await packageJsonPaths(root, rootPackageManager)) {
     const packageJson = await readPackageJsonAt(root, packageJsonPath);
     if (packageJson === null || !hasReactDependency(packageJson)) {
       continue;
@@ -284,19 +280,17 @@ async function hasPackageManagerMarker(root: string, packageRoot: string): Promi
   );
 }
 
-async function packageJsonPaths(root: string): Promise<string[]> {
+async function packageJsonPaths(root: string, manager: string): Promise<string[]> {
   const paths = new Set<string>();
-  const patterns = await workspacePatterns(root);
-  const excludes = patterns
-    .filter((pattern) => pattern.startsWith("!"))
-    .flatMap((pattern) => {
-      const normalized = normalizeWorkspacePattern(pattern.slice(1));
-      return normalized === null ? [] : [normalized];
-    });
+  const { discovery: patterns } = await declaredWorkspacePatterns(
+    root,
+    await readPackageJsonAt(root, "package.json"),
+    manager,
+  );
   for (const candidate of packageRootCandidates) {
     const packageJsonPath = candidate === "" ? "package.json" : `${candidate}/package.json`;
     if (
-      !isExcludedWorkspace(candidate === "" ? "." : candidate, excludes) &&
+      !patterns.excludes(candidate === "" ? "." : candidate) &&
       (await pathExists(join(root, packageJsonPath)))
     ) {
       paths.add(packageJsonPath);
@@ -304,12 +298,16 @@ async function packageJsonPaths(root: string): Promise<string[]> {
   }
   for (const path of await fallbackPackageJsonPaths(root)) {
     const packageRoot = dirname(path);
-    if (!isExcludedWorkspace(packageRoot, excludes)) {
+    if (!patterns.excludes(packageRoot)) {
       paths.add(path);
     }
   }
-  for (const path of await workspacePackageJsonPaths(root, patterns, excludes)) {
-    paths.add(path);
+  for (const pattern of patterns.includes) {
+    for (const packageRoot of await expandWorkspacePattern(root, pattern)) {
+      if (!patterns.excludes(packageRoot)) {
+        paths.add(packageRelativePath(packageRoot, "package.json"));
+      }
+    }
   }
   return [...paths].toSorted();
 }
@@ -340,57 +338,6 @@ async function collectPackageJsonPaths(
   for (const entry of await safeDirectoryEntries(root, prefix)) {
     await collectPackageJsonPaths(root, `${prefix}/${entry}`, remainingDepth - 1, paths);
   }
-}
-
-async function workspacePatterns(root: string): Promise<string[]> {
-  const patterns = new Set<string>();
-  const rootPackage = await readPackageJsonAt(root, "package.json");
-  if (rootPackage !== null) {
-    for (const pattern of packageWorkspacePatterns(rootPackage)) {
-      patterns.add(pattern);
-    }
-  }
-  if (await pathExists(join(root, "pnpm-workspace.yaml"))) {
-    for (const pattern of parsePnpmWorkspace(
-      await readFile(join(root, "pnpm-workspace.yaml"), "utf8"),
-    )) {
-      patterns.add(pattern);
-    }
-  }
-  return [...patterns];
-}
-
-async function workspacePackageJsonPaths(
-  root: string,
-  patterns: string[],
-  excludes: string[],
-): Promise<string[]> {
-  const paths: string[] = [];
-  for (const pattern of patterns.filter((entry) => !entry.startsWith("!"))) {
-    for (const packageRoot of await expandWorkspacePattern(root, pattern)) {
-      if (!isExcludedWorkspace(packageRoot, excludes)) {
-        paths.push(packageRelativePath(packageRoot, "package.json"));
-      }
-    }
-  }
-  return paths;
-}
-
-function packageWorkspacePatterns(pkg: PackageJson): string[] {
-  const workspaces = (pkg as { workspaces?: unknown }).workspaces;
-  if (Array.isArray(workspaces)) {
-    return workspaces.filter((entry): entry is string => typeof entry === "string");
-  }
-  if (
-    typeof workspaces === "object" &&
-    workspaces !== null &&
-    Array.isArray((workspaces as { packages?: unknown }).packages)
-  ) {
-    return (workspaces as { packages: unknown[] }).packages.filter(
-      (entry): entry is string => typeof entry === "string",
-    );
-  }
-  return [];
 }
 
 async function expandWorkspacePattern(root: string, pattern: string): Promise<string[]> {

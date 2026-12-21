@@ -1,12 +1,13 @@
 import {
   parsePnpmWorkspace,
-  isExcludedWorkspace,
+  expandWorkspaceBraces,
+  matchesWorkspacePatterns,
   hasWorkspaceGlob,
   globSegmentRegExp,
 } from "./workspace-patterns.js";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { packageScripts, readPackageJson } from "../detect.js";
+import { declaredNodePackageManager, packageScripts, readPackageJson } from "../detect.js";
 import { pathExists } from "../fs.js";
 import { shellQuotePath } from "../shell.js";
 import { isSafeDirectory, normalize, pathMatchesPrefix, shouldSkip } from "./shared.js";
@@ -26,6 +27,7 @@ export type NodePackageJson = {
   module?: unknown;
   types?: unknown;
   workspaces?: unknown;
+  packageManager?: unknown;
 };
 
 export type NodeProjectTarget = {
@@ -53,11 +55,17 @@ type CandidateContextFile = {
 
 export async function discoverNodeProjects(root: string): Promise<NodeProjectInfo[]> {
   const rootPackage = await readPackageJson(root);
-  const rootPackageManager = await detectNodePackageManager(root);
+  const rootPackageManager = await detectNodePackageManager(root, rootPackage);
   const byRoot = new Map<string, NodeProjectInfo>();
-  const declaredPackageRoots = await discoverDeclaredPackageRoots(root, rootPackage);
+  const { discovery, membership } = await declaredWorkspacePatterns(
+    root,
+    rootPackage,
+    rootPackageManager,
+  );
+  const declaredPackageRoots = new Set(await packageRootsForPatterns(root, membership));
+  const patterns = await workspacePatterns(root, discovery);
 
-  for (const packageRoot of await discoverPackageRoots(root, rootPackage)) {
+  for (const packageRoot of await discoverPackageRoots(root, rootPackage, patterns)) {
     const packageJsonPath = packageRelativePath(packageRoot, "package.json");
     const packageJson = await readPackageJsonAt(root, packageJsonPath);
     if (packageJson === null) {
@@ -109,7 +117,12 @@ export async function discoverNodeProjects(root: string): Promise<NodeProjectInf
     });
   }
 
-  for (const projectRoot of await discoverGenericProjectRoots(root, rootPackage, byRoot)) {
+  for (const projectRoot of await discoverGenericProjectRoots(
+    root,
+    rootPackage,
+    byRoot,
+    patterns,
+  )) {
     if (byRoot.has(projectRoot)) {
       continue;
     }
@@ -196,15 +209,6 @@ async function hasNestedPackageJson(
     }
   }
   return false;
-}
-
-async function discoverDeclaredPackageRoots(
-  root: string,
-  rootPackage: NodePackageJson | null,
-): Promise<Set<string>> {
-  const patterns = await declaredWorkspacePatterns(root, rootPackage);
-  const roots = await packageRootsForPatterns(root, patterns);
-  return new Set(roots);
 }
 
 async function nodePackageManagerForPackage(
@@ -368,22 +372,23 @@ function nxProjectName(options: {
 async function discoverPackageRoots(
   root: string,
   rootPackage: NodePackageJson | null,
+  patterns: WorkspacePatterns,
 ): Promise<string[]> {
   const packageRoots = new Set<string>();
   if (rootPackage !== null) {
     packageRoots.add(".");
   }
-  for (const packageRoot of await packageRootsForPatterns(
-    root,
-    await workspacePatterns(root, rootPackage),
-  )) {
+  for (const packageRoot of await packageRootsForPatterns(root, patterns)) {
     packageRoots.add(packageRoot);
   }
   return [...packageRoots].toSorted();
 }
 
-async function workspacePatterns(root: string, pkg: NodePackageJson | null): Promise<string[]> {
-  const patterns = new Set(await declaredWorkspacePatterns(root, pkg));
+async function workspacePatterns(
+  root: string,
+  declared: WorkspacePatterns,
+): Promise<WorkspacePatterns> {
+  const patterns = new Set(declared.includes);
   for (const fallback of [
     "frontend",
     "client",
@@ -398,59 +403,68 @@ async function workspacePatterns(root: string, pkg: NodePackageJson | null): Pro
       patterns.add(fallback);
     }
   }
-  return [...patterns];
+  return { ...declared, includes: [...patterns] };
 }
 
-async function declaredWorkspacePatterns(
+type WorkspacePatterns = {
+  includes: string[];
+  excludes(path: string): boolean;
+};
+
+function workspaceRules(patterns: string[]): WorkspacePatterns {
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  for (const pattern of new Set(patterns.flatMap(expandWorkspaceBraces))) {
+    const negative = pattern.startsWith("!");
+    const normalized = normalizeWorkspacePattern(negative ? pattern.slice(1) : pattern);
+    if (normalized !== null) (negative ? excludes : includes).push(normalized);
+  }
+  return { includes, excludes: (path) => matchesWorkspacePatterns(path, excludes) };
+}
+
+export async function declaredWorkspacePatterns(
   root: string,
   pkg: NodePackageJson | null,
-): Promise<string[]> {
-  const patterns = new Set<string>();
-  if (pkg !== null) {
-    for (const pattern of packageWorkspacePatterns(pkg)) {
-      patterns.add(pattern);
-    }
-  }
-  if (await pathExists(join(root, "pnpm-workspace.yaml"))) {
-    for (const pattern of parsePnpmWorkspace(
-      await readFile(join(root, "pnpm-workspace.yaml"), "utf8"),
-    )) {
-      patterns.add(pattern);
-    }
-  }
-  return [...patterns];
+  manager: string,
+): Promise<{ discovery: WorkspacePatterns; membership: WorkspacePatterns }> {
+  const packages = workspaceRules(pkg === null ? [] : packageWorkspacePatterns(pkg));
+
+  const yaml = join(root, "pnpm-workspace.yaml");
+  const pnpm = workspaceRules(
+    (await pathExists(yaml)) ? parsePnpmWorkspace(await readFile(yaml, "utf8")) : [],
+  );
+  // Both manifests contribute discovery hints. The active manager decides conflicts.
+  const [membership, hints] = manager === "pnpm" ? [pnpm, packages] : [packages, pnpm];
+  const discovery = {
+    includes: [...new Set([...packages.includes, ...pnpm.includes])],
+    excludes: (path: string) =>
+      membership.excludes(path) ||
+      (hints.excludes(path) && !matchesWorkspacePatterns(path, membership.includes)),
+  };
+  return { discovery, membership };
 }
 
-async function packageRootsForPatterns(root: string, patterns: string[]): Promise<string[]> {
-  const excludes = patterns
-    .filter((pattern) => pattern.startsWith("!"))
-    .flatMap((pattern) => {
-      const normalized = normalizeWorkspacePattern(pattern.slice(1));
-      return normalized === null ? [] : [normalized];
-    });
+async function packageRootsForPatterns(
+  root: string,
+  patterns: WorkspacePatterns,
+): Promise<string[]> {
   const packageRoots = new Set<string>();
-  for (const includePattern of patterns.filter((pattern) => !pattern.startsWith("!"))) {
+  for (const includePattern of patterns.includes) {
     for (const packageRoot of await expandWorkspacePattern(root, includePattern)) {
       packageRoots.add(packageRoot);
     }
   }
-  return [...packageRoots].filter((path) => !isExcludedWorkspace(path, excludes)).toSorted();
+  return [...packageRoots].filter((path) => !patterns.excludes(path)).toSorted();
 }
 
 async function discoverGenericProjectRoots(
   root: string,
   rootPackage: NodePackageJson | null,
   existingProjects: Map<string, NodeProjectInfo>,
+  patterns: WorkspacePatterns,
 ): Promise<string[]> {
-  const patterns = await workspacePatterns(root, rootPackage);
-  const excludes = patterns
-    .filter((pattern) => pattern.startsWith("!"))
-    .flatMap((pattern) => {
-      const normalized = normalizeWorkspacePattern(pattern.slice(1));
-      return normalized === null ? [] : [normalized];
-    });
   const projectRoots = new Set<string>();
-  for (const includePattern of patterns.filter((pattern) => !pattern.startsWith("!"))) {
+  for (const includePattern of patterns.includes) {
     for (const projectRoot of await expandGenericProjectPattern(root, includePattern)) {
       projectRoots.add(projectRoot);
     }
@@ -460,7 +474,7 @@ async function discoverGenericProjectRoots(
   for (const projectRoot of [...projectRoots].toSorted()) {
     if (
       projectRoot !== "." &&
-      !isExcludedWorkspace(projectRoot, excludes) &&
+      !patterns.excludes(projectRoot) &&
       !(await pathExists(join(root, projectRoot, "package.json"))) &&
       !(await pathExists(join(root, projectRoot, "project.json"))) &&
       !isNestedUnderRoots(projectRoot, existingProjects.keys()) &&
@@ -474,13 +488,10 @@ async function discoverGenericProjectRoots(
   return roots;
 }
 
-export async function nodeWorkspaceExcludes(root: string): Promise<string[]> {
-  return (await declaredWorkspacePatterns(root, await readPackageJson(root)))
-    .filter((pattern) => pattern.startsWith("!"))
-    .flatMap((pattern) => {
-      const normalized = normalizeWorkspacePattern(pattern.slice(1));
-      return normalized === null ? [] : [normalized];
-    });
+export async function nodeWorkspaceExcludes(root: string): Promise<(path: string) => boolean> {
+  const pkg = await readPackageJson(root);
+  const manager = await detectNodePackageManager(root, pkg);
+  return (await declaredWorkspacePatterns(root, pkg, manager)).discovery.excludes;
 }
 
 function isNestedUnderRoots(projectRoot: string, roots: Iterable<string>): boolean {
@@ -1004,7 +1015,14 @@ function packageDisplayName(
   return packageRoot === "." ? basename(dirname(join(packageJsonPath))) : basename(packageRoot);
 }
 
-export async function detectNodePackageManager(root: string): Promise<string> {
+export async function detectNodePackageManager(
+  root: string,
+  pkg?: NodePackageJson | null,
+): Promise<string> {
+  const declared = declaredNodePackageManager(
+    pkg === undefined ? await readPackageJson(root) : pkg,
+  );
+  if (declared !== undefined) return declared;
   if (
     (await pathExists(join(root, "pnpm-lock.yaml"))) ||
     (await pathExists(join(root, "pnpm-workspace.yaml")))

@@ -61,6 +61,8 @@ may point at a subdirectory inside a larger Git repository. Useful for CI:
 ```bash
 clawpatch review --since origin/main   # review what this branch changed
 clawpatch review --since HEAD~5        # review the last 5 commits
+clawpatch review --since v1.0+build   # compare with a ref containing build metadata
+clawpatch review --since 'HEAD@{1}'    # compare with the previous local HEAD
 ```
 
 If no features are touched by the diff, `review` exits cleanly with no findings.

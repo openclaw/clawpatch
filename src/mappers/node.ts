@@ -21,7 +21,6 @@ import {
   projectTags,
   projectTargetCommand,
 } from "./projects.js";
-import { isExcludedWorkspace } from "./workspace-patterns.js";
 import type { NodePackageJson, NodeProjectInfo } from "./projects.js";
 import type { WorkspaceTaskGraph } from "./task-graph.js";
 import {
@@ -122,7 +121,7 @@ export async function packageLessSourceSeeds(
       [info.root],
       (path) =>
         shouldSkip(path) ||
-        isExcludedWorkspace(path, excludes) ||
+        excludes(path) ||
         otherRoots.some((other) => pathMatchesPrefix(path, other)),
     );
     // A nested manifest is a boundary even when workspace globs did not discover it.
