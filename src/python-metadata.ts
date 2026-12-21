@@ -47,7 +47,7 @@ export function pythonTomlStringValues(source: string): string[] {
   return values;
 }
 
-export function readTomlBracketValue(source: string, bracketIndex: number): string {
+function readTomlBracketValue(source: string, bracketIndex: number): string {
   let depth = 0;
   let quote: string | null = null;
   let escaped = false;

@@ -497,6 +497,38 @@ describe("mapFeatures", () => {
     expect(userController?.summary).toContain("GET /admin/users#index");
   });
 
+  it("ignores quoted and nested separators in Laravel group attributes", async () => {
+    const root = await fixtureRoot("clawpatch-laravel-delimiters-");
+    await writeFixture(
+      root,
+      "composer.json",
+      JSON.stringify({ require: { "laravel/framework": "^13.0" } }),
+    );
+    await writeFixture(
+      root,
+      "routes/web.php",
+      String.raw`<?php
+use App\Http\Controllers\UserController;
+Route::group(['middleware' => ['one,two', 'a;b', 'left=>right'], 'prefix' => 'api'], function () {
+    Route::get('/users', [UserController::class, 'index']);
+});
+`,
+    );
+    const controller = "app/Http/Controllers/UserController.php";
+    await writeFixture(
+      root,
+      controller,
+      String.raw`<?php
+namespace App\Http\Controllers;
+final class UserController {}
+`,
+    );
+    const { features } = await mapFeatures(root, await detectProject(root), []);
+    expect(
+      features.find((feature) => feature.entrypoints[0]?.path === controller)?.summary,
+    ).toContain("GET /api/users#index");
+  });
+
   it("maps Laravel prefixes nested inside non-prefix array groups", async () => {
     const root = await fixtureRoot("clawpatch-laravel-non-prefix-array-group-");
     await writeFixture(

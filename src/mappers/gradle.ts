@@ -8,6 +8,7 @@ import {
   isNetworkClientImport,
   jvmRoleSeeds,
   parseJavaFile,
+  stripGenericParameters,
 } from "./jvm.js";
 import { isSampleProjectPath, normalize, pathMatchesPrefix, shouldSkip, walk } from "./shared.js";
 import { FeatureSeed } from "./types.js";
@@ -1351,25 +1352,6 @@ function kotlinTypeReferenceName(raw: string): string {
     return type.replace(/[^A-Za-z0-9_.]/gu, "");
   }
   return baseKotlinTypeName(type);
-}
-
-function stripGenericParameters(raw: string): string {
-  let depth = 0;
-  let result = "";
-  for (const char of raw) {
-    if (char === "<") {
-      depth += 1;
-      continue;
-    }
-    if (char === ">") {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    if (depth === 0) {
-      result += char;
-    }
-  }
-  return result;
 }
 
 function stripKotlinComments(source: string): string {

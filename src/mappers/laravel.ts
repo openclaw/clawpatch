@@ -553,7 +553,7 @@ function routeStatements(source: string): string[] {
     if (start < 0) {
       break;
     }
-    const end = statementEnd(source, start);
+    const end = topLevelSeparator(source, start, ";");
     if (end === null) {
       break;
     }
@@ -563,7 +563,11 @@ function routeStatements(source: string): string[] {
   return statements;
 }
 
-function statementEnd(source: string, start: number): number | null {
+function topLevelSeparator(
+  source: string,
+  start: number,
+  separator: ";" | "," | "=>",
+): number | null {
   let quote: "'" | '"' | null = null;
   let escaped = false;
   let parens = 0;
@@ -598,7 +602,12 @@ function statementEnd(source: string, start: number): number | null {
       braces += 1;
     } else if (char === "}") {
       braces = Math.max(0, braces - 1);
-    } else if (char === ";" && parens === 0 && brackets === 0 && braces === 0) {
+    } else if (
+      parens === 0 &&
+      brackets === 0 &&
+      braces === 0 &&
+      source.startsWith(separator, index)
+    ) {
       return index;
     }
   }
@@ -655,48 +664,14 @@ function skipWhitespace(source: string, offset: number): number {
 
 function splitTopLevelArgs(source: string): string[] {
   const args: string[] = [];
-  let quote: "'" | '"' | null = null;
-  let escaped = false;
-  let parens = 0;
-  let brackets = 0;
-  let braces = 0;
   let start = 0;
-  for (let index = 0; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === undefined) {
-      continue;
-    }
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === "\\") {
-        escaped = true;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-    } else if (char === "(") {
-      parens += 1;
-    } else if (char === ")") {
-      parens = Math.max(0, parens - 1);
-    } else if (char === "[") {
-      brackets += 1;
-    } else if (char === "]") {
-      brackets = Math.max(0, brackets - 1);
-    } else if (char === "{") {
-      braces += 1;
-    } else if (char === "}") {
-      braces = Math.max(0, braces - 1);
-    } else if (char === "," && parens === 0 && brackets === 0 && braces === 0) {
-      args.push(source.slice(start, index).trim());
-      start = index + 1;
-    }
+  while (start < source.length) {
+    const end = topLevelSeparator(source, start, ",") ?? source.length;
+    const arg = source.slice(start, end).trim();
+    if (arg) args.push(arg);
+    start = end + 1;
   }
-  args.push(source.slice(start).trim());
-  return args.filter((arg) => arg.length > 0);
+  return args;
 }
 
 function matchingDelimiter(
@@ -772,51 +747,8 @@ function arrayLiteralStringValue(entries: string[], key: string): string | null 
 }
 
 function splitTopLevelKeyValue(source: string): [string, string] | null {
-  let quote: string | null = null;
-  let escaped = false;
-  let parens = 0;
-  let brackets = 0;
-  let braces = 0;
-  for (let index = 0; index < source.length - 1; index += 1) {
-    const char = source[index];
-    if (char === undefined) {
-      continue;
-    }
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === "\\") {
-        escaped = true;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === String.fromCharCode(39) || char === String.fromCharCode(34)) {
-      quote = char;
-    } else if (char === "(") {
-      parens += 1;
-    } else if (char === ")") {
-      parens = Math.max(0, parens - 1);
-    } else if (char === "[") {
-      brackets += 1;
-    } else if (char === "]") {
-      brackets = Math.max(0, brackets - 1);
-    } else if (char === "{") {
-      braces += 1;
-    } else if (char === "}") {
-      braces = Math.max(0, braces - 1);
-    } else if (
-      char === "=" &&
-      source[index + 1] === ">" &&
-      parens === 0 &&
-      brackets === 0 &&
-      braces === 0
-    ) {
-      return [source.slice(0, index).trim(), source.slice(index + 2).trim()];
-    }
-  }
-  return null;
+  const index = topLevelSeparator(source, 0, "=>");
+  return index === null ? null : [source.slice(0, index).trim(), source.slice(index + 2).trim()];
 }
 
 function arrayArgs(source: string): string[] | null {

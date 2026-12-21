@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-export function slug(value: string): string {
+function slug(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "-")
