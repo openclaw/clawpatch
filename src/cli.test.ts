@@ -79,3 +79,31 @@ Global flags:
     expect(helpText("revie")).toBe(helpText());
   });
 });
+
+describe("CLI option values", () => {
+  it.each(commands)("rejects blank or missing values before dispatching %s", (command) => {
+    const flags = [...helpText(command).matchAll(/^  (--[a-z-]+) </gmu)].map((match) => match[1]!);
+    if (flags.includes("--output")) flags.push("-o");
+    for (const flag of ["--root", "--state-dir", "--config", ...flags]) {
+      for (const values of [[], [""], [" \t "], ["--json"]]) {
+        expect(() => parseArgs([command, flag, ...values])).toThrow(`missing value for ${flag}`);
+      }
+    }
+  });
+
+  it("rejects an invalid selector even when another occurrence has a value", () => {
+    expect(() => parseArgs(["review", "--project", "", "--project", "web"])).toThrow(
+      "missing value for --project",
+    );
+    expect(() => parseArgs(["report", "--project", "web", "--project", " "])).toThrow(
+      "missing value for --project",
+    );
+  });
+
+  it("preserves nonblank paths, including spaces and the stdin marker", () => {
+    expect(parseArgs(["report", "-o", " report output.md "]).flags).toEqual({
+      output: " report output.md ",
+    });
+    expect(parseArgs(["review", "--prompt-file", "-"]).flags).toEqual({ promptFile: "-" });
+  });
+});

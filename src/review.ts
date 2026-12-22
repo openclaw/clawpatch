@@ -601,7 +601,7 @@ async function loadFeatureIdList(path: string): Promise<string[]> {
 
 async function readStdinToString(): Promise<string> {
   if (process.stdin.isTTY) {
-    throw new ClawpatchError("--prompt-file=- requested but stdin is a TTY", 2, "invalid-usage");
+    throw new ClawpatchError("--prompt-file - requested but stdin is a TTY", 2, "invalid-usage");
   }
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
