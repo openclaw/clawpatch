@@ -2,6 +2,8 @@
 
 ## 0.8.7 - Unreleased
 
+- Reject empty or whitespace-only CLI option values before reading or writing project state, so blank paths and filters cannot silently select the default project or broaden a review.
+
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 
 ## 0.8.6 - 2026-12-21

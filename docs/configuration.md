@@ -5,6 +5,8 @@ description: "Configure clawpatch behavior, providers, and validation commands"
 
 # Configuration
 
+Omit an option to use its default. If supplied, each value must contain a non-whitespace character. For example, `clawpatch review --project "$PROJECT"` exits with code 2 when the variable is empty, before loading configuration or selecting features. Paths containing spaces are preserved.
+
 Config is loaded from:
 
 - `--config <path>`

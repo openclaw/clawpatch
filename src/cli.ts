@@ -463,7 +463,7 @@ function validateCommandRequirements(
   const spec: CommandSpec = commandSpecs[command];
   const required = spec.required ?? [];
   for (const flag of required) {
-    if (typeof flags[flag] !== "string" || flags[flag].length === 0) {
+    if (typeof flags[flag] !== "string") {
       throw new ClawpatchError(`missing --${kebab(flag)}`, 2, "invalid-usage");
     }
   }
@@ -515,7 +515,7 @@ function isKnownCommand(command: string): command is keyof typeof commandSpecs {
 
 function readFlagValue(argv: string[], index: number, flag: string): string {
   const next = argv[index + 1];
-  if (next === undefined || isKnownOptionToken(next)) {
+  if (next === undefined || next.trim() === "" || isKnownOptionToken(next)) {
     throw new ClawpatchError(`missing value for ${flag}`, 2, "invalid-usage");
   }
   return next;
