@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.8.7 - Unreleased
+## 0.8.8 - Unreleased
+
+## 0.8.7 - 2026-12-22
+
+**Highlights:** An empty `--root` or `--project` now stops the command before it can initialize the wrong directory or review more projects than intended. #298
 
 - Reject empty or whitespace-only CLI option values before reading or writing project state, so blank paths and filters cannot silently select the default project or broaden a review.
 
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+
+- Update the CodeQL actions to 4.39.7. Thanks @dependabot! #297
 
 ## 0.8.6 - 2026-12-21
 
