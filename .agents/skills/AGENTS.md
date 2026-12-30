@@ -6,8 +6,9 @@ Install it before running Crabbox proof.
 Keep an existing working installation in place until you can follow the
 owner's staged migration procedure. For a fresh install, follow the
 [Crabbox installation guide](https://github.com/openclaw/crabbox/blob/main/docs/integrations/agents.md).
-Choose the commit linked above and use an empty skill directory that the
-operator owns outside the shared Agent Skills catalog.
+Choose the pinned owner commit listed above and an operator-owned skills
+directory whose resolved path is outside any shared catalog checkout and
+has no `crabbox` entry.
 
 Read the complete installed `~/.agents/skills/crabbox/SKILL.md` and its required
 references before use. Honor an alternate installation location configured by
