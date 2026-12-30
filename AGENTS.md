@@ -60,6 +60,20 @@ Do not commit `.clawpatch/` state, credentials, provider transcripts with
 secrets, or generated `dist/` edits. Provider output is schema-validated; keep
 new provider or mapper code conservative about reading secret-bearing files.
 
+## Source comments
+
+Write first-party source without explanatory comments. Use clear names and control
+flow. Cover important invariants with tests.
+
+When removing source comments, preserve legal notices, shebangs, required type
+tags, compiler and tooling directives, and comments with a verified external
+consumer. Preserve runtime strings, docstrings and fixtures. Leave generated and
+vendored code intact. Remove trailing whitespace and redundant blank lines left by
+the removed comments.
+
+The configuration tests mutate one set of defaults and check that another stays
+independent. [Configuration tests](src/config.test.ts)
+
 ## Shared Maintainer Skills
 
 Before Crabbox work, read [shared skill installation](.agents/skills/AGENTS.md).
